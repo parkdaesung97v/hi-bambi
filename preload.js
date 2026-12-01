@@ -15,4 +15,12 @@ contextBridge.exposeInMainWorld('buddy', {
   sendMessage: (text) => ipcRenderer.send('send-message', text),
   cancelInput: () => ipcRenderer.send('cancel-input'),
   dismissBubble: () => ipcRenderer.send('dismiss-bubble'),
+
+  // 화면 → 본체: 마우스가 캐릭터/말풍선/입력창 위에 있는지 (클릭 통과 전환용)
+  setInteractive: (interactive) => ipcRenderer.send('set-interactive', !!interactive),
+
+  // 화면 → 본체: 캐릭터를 끌어서 옮길 때 마우스 위치 (화면 전체 기준 좌표)
+  dragStart: (x, y) => ipcRenderer.send('drag-start', { x, y }),
+  dragMove: (x, y) => ipcRenderer.send('drag-move', { x, y }),
+  dragEnd: () => ipcRenderer.send('drag-end'),
 });

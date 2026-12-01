@@ -10,7 +10,7 @@ const { pathToFileURL } = require('url');
 
 // ---------- 1. 설정 파일(config.json) 읽기 ----------
 const CONFIG_PATH = path.join(__dirname, 'config.json');
-const DEFAULT_CONFIG = { myName: '나', hotkey: 'Ctrl+Alt+B', bubbleSeconds: 5 };
+const DEFAULT_CONFIG = { myName: '나', hotkey: 'Ctrl+Alt+B', bubbleSeconds: 5, sound: true };
 
 function loadConfig() {
   try {
@@ -21,6 +21,8 @@ function loadConfig() {
     if (typeof cfg.bubbleSeconds !== 'number' || cfg.bubbleSeconds <= 0) {
       cfg.bubbleSeconds = DEFAULT_CONFIG.bubbleSeconds;
     }
+    // 알림음은 sound 가 false 일 때만 꺼요. (오타가 나도 기본값인 "켜짐"으로 둬요)
+    cfg.sound = cfg.sound !== false;
     return cfg;
   } catch (err) {
     console.warn('[설정] config.json을 읽지 못해서 기본값을 써요:', err.message);
@@ -81,8 +83,11 @@ function createCharacterWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      autoplayPolicy: 'no-user-gesture-required', // 클릭 없이도 알림음이 나게 해요
+      backgroundThrottling: false,                // 창이 숨겨져 있어도 화면 코드가 멈추지 않게 해요
     },
   });
+  setClickThrough(true); // 처음엔 투명한 부분 전체를 클릭이 통과하게 해둬요 (아래 설명 참고)
   win.setAlwaysOnTop(true, 'screen-saver'); // 전체화면 프로그램 위에도 뜨게
 
   // 창을 "닫기"로 닫아버리면 프로그램이 꼬이니까, 닫는 대신 숨겨요.
@@ -94,6 +99,14 @@ function createCharacterWindow() {
   });
 
   rendererReady = win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+}
+
+// 클릭 통과 켜기/끄기.
+//  - on=true  : 창 전체가 "유령"처럼 돼서 클릭이 뒤에 있는 프로그램으로 지나가요.
+//               (forward:true 라서 마우스가 움직이는 건 화면 코드가 계속 알 수 있어요)
+//  - on=false : 평소처럼 클릭을 받아요. 마우스가 캐릭터/말풍선/입력창 위에 있을 때만 이렇게 해요.
+function setClickThrough(on) {
+  if (win && !win.isDestroyed()) win.setIgnoreMouseEvents(on, { forward: true });
 }
 
 // 화면(renderer)에 신호를 보내요.
@@ -114,6 +127,7 @@ function hideCharacter() {
   clearHideTimer();
   state = 'idle';
   sendToRenderer('reset');
+  setClickThrough(true);
   if (win && !win.isDestroyed()) win.hide();
   updateTrayTooltip();
   // 숨긴 뒤 잠깐 있다가, 쌓인 메시지가 있으면 다음 걸 보여줘요.
@@ -125,6 +139,7 @@ async function summonCharacter() {
   clearHideTimer();
   state = 'input';
   await sendToRenderer('show-input', { images: getImageUrls(), myName: config.myName });
+  setClickThrough(true);
   win.show();   // 입력창은 글자를 쳐야 하니까 창에 포커스를 줘요.
   win.focus();
   win.webContents.focus();
@@ -134,7 +149,9 @@ async function summonCharacter() {
 async function showMessage({ sender, content }) {
   clearHideTimer();
   state = 'message';
-  await sendToRenderer('show-message', { sender, content, images: getImageUrls() });
+  // sound: 알림음을 낼지 여부. (이 함수는 방해 금지가 아닐 때만 불리니까 방해 금지 중엔 소리가 안 나요)
+  await sendToRenderer('show-message', { sender, content, images: getImageUrls(), sound: config.sound });
+  setClickThrough(true);
   win.showInactive(); // 지금 하던 작업을 방해하지 않게 포커스는 안 가져가요.
   hideTimer = setTimeout(hideCharacter, config.bubbleSeconds * 1000);
 }
@@ -164,6 +181,29 @@ ipcMain.on('send-message', (_event, text) => {
   state = 'sent';
   hideTimer = setTimeout(hideCharacter, CLOSE_AFTER_SEND_MS); // 3초 뒤 사라짐
 });
+
+// 마우스가 캐릭터/말풍선/입력창 위에 있으면 클릭을 받고, 투명한 곳에 있으면 클릭을 통과시켜요.
+ipcMain.on('set-interactive', (_event, interactive) => setClickThrough(!interactive));
+
+// 캐릭터 끌어서 옮기기: 화면에서 마우스 좌표를 보내주면 창을 그만큼 옮겨요.
+// (기본 창 끌기 기능은 마우스 움직임을 숨겨서 클릭 통과와 같이 쓸 수 없어서 직접 만들었어요)
+let dragStart = null;
+const isNum = (n) => typeof n === 'number' && Number.isFinite(n);
+ipcMain.on('drag-start', (_event, p) => {
+  if (!win || !p || !isNum(p.x) || !isNum(p.y)) return;
+  const [wx, wy] = win.getPosition();
+  dragStart = { mx: p.x, my: p.y, wx, wy };
+});
+ipcMain.on('drag-move', (_event, p) => {
+  if (!dragStart || !win || !p || !isNum(p.x) || !isNum(p.y)) return;
+  win.setBounds({
+    x: Math.round(dragStart.wx + p.x - dragStart.mx),
+    y: Math.round(dragStart.wy + p.y - dragStart.my),
+    width: WIN_WIDTH,   // 크기를 같이 적어줘야 화면 배율이 다른 모니터에서 크기가 안 변해요
+    height: WIN_HEIGHT,
+  });
+});
+ipcMain.on('drag-end', () => { dragStart = null; });
 
 ipcMain.on('cancel-input', () => hideCharacter());   // Esc
 ipcMain.on('dismiss-bubble', () => hideCharacter()); // 말풍선 클릭
@@ -244,7 +284,10 @@ if (!gotLock) {
   // 창이 없어져도 트레이에 계속 남아 있어야 하니까, 아무것도 안 해요.
   app.on('window-all-closed', () => {});
   app.on('before-quit', () => { isQuitting = true; });
-  app.on('will-quit', () => globalShortcut.unregisterAll());
+  app.on('will-quit', () => {
+    globalShortcut.unregisterAll();
+    if (tray) tray.destroy(); // 종료할 때 트레이 아이콘이 "유령"처럼 남지 않게 지워요.
+  });
 }
 
 // 다음 단계에서 서버 코드가 불러다 쓸 수 있게 내보내요.

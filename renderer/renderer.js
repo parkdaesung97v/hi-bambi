@@ -32,8 +32,76 @@ charImg.addEventListener('error', () => {
   }
 });
 
+// ----- 알림음 (파일 없이 Web Audio 로 짧고 부드러운 "띠링" 소리를 직접 만들어요) -----
+let audioCtx = null;
+
+function playChime() {
+  try {
+    if (!audioCtx) audioCtx = new AudioContext();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const t0 = audioCtx.currentTime + 0.02;
+    // 두 음(높은 미 → 더 높은 시)을 차례로 내요. 사인파라서 소리가 부드러워요.
+    [[880, 0], [1318.5, 0.13]].forEach(([freq, delay]) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const start = t0 + delay;
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.12, start + 0.02); // 살살 커지고
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.45); // 천천히 사라져요
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(start);
+      osc.stop(start + 0.5);
+    });
+  } catch (err) {
+    console.warn('알림음을 못 냈어요:', err);
+  }
+}
+
+// ----- 마우스가 어디 있는지에 따라 "클릭을 받을지, 통과시킬지" 정하기 -----
+// 캐릭터·말풍선·입력창 위에서는 클릭을 받고, 그 밖의 투명한 곳에서는 클릭이 뒤로 통과해요.
+let overInteractive = false;
+let dragging = false;
+
+function setOver(value) {
+  if (value === overInteractive) return;
+  overInteractive = value;
+  window.buddy.setInteractive(value);
+}
+
+document.addEventListener('mousemove', (e) => {
+  if (dragging) return; // 끄는 중에는 계속 클릭을 받아야 해요
+  setOver(!!(e.target.closest && e.target.closest('#character, #bubble, #inputBox')));
+});
+document.documentElement.addEventListener('mouseleave', () => {
+  if (!dragging) setOver(false);
+});
+
+// ----- 캐릭터 끌어서 옮기기 -----
+characterBox.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  dragging = true;
+  characterBox.setPointerCapture(e.pointerId); // 마우스가 창 밖으로 나가도 계속 따라와요
+  characterBox.style.cursor = 'grabbing';
+  window.buddy.dragStart(e.screenX, e.screenY);
+});
+characterBox.addEventListener('pointermove', (e) => {
+  if (dragging) window.buddy.dragMove(e.screenX, e.screenY);
+});
+function endDrag() {
+  if (!dragging) return;
+  dragging = false;
+  characterBox.style.cursor = '';
+  window.buddy.dragEnd();
+}
+characterBox.addEventListener('pointerup', endDrag);
+characterBox.addEventListener('pointercancel', endDrag);
+
 // ----- 화면 비우기 -----
 function resetView() {
+  overInteractive = false; // 본체도 숨길 때/보일 때 "클릭 통과" 상태로 되돌려요
+  endDrag();
   bubble.classList.add('hidden');
   inputBox.classList.add('hidden');
   textInput.value = '';
@@ -51,8 +119,9 @@ window.buddy.onShowInput(({ images, myName: name }) => {
 });
 
 // ----- 본체가 "메시지 왔어!" 라고 했을 때 -----
-window.buddy.onShowMessage(({ sender, content, images }) => {
+window.buddy.onShowMessage(({ sender, content, images, sound }) => {
   resetView();
+  if (sound) playChime(); // config.json 의 sound 가 true 일 때만 소리를 내요
   setCharacterImage(images.talk, images.idle); // 말할 때 그림(talk.png)으로 바꿔요.
   // textContent를 쓰면 내용에 <태그>가 있어도 그냥 글자로만 보여서 안전해요.
   bubbleName.textContent = sender;

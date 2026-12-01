@@ -95,7 +95,8 @@ html, body {
   width: 160px;
   height: 160px;
   flex-shrink: 0;
-  -webkit-app-region: drag;  /* 이 영역을 마우스로 끌면 창이 움직여요 */
+  cursor: grab;              /* 끌어서 옮길 수 있다는 표시 (끌기는 renderer.js 가 처리해요) */
+  touch-action: none;
 }
 
 #charImg {
