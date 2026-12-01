@@ -1,0 +1,120 @@
+/* ============================================================
+   style.css — 캐릭터 창의 모양 (투명 배경, 말풍선, 둥둥 애니메이션)
+   ============================================================ */
+
+html, body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;   /* 배경 투명! */
+  overflow: hidden;
+  font-family: "Malgun Gothic", "맑은 고딕", sans-serif;
+  user-select: none;
+}
+
+#stage {
+  display: flex;
+  align-items: flex-end;     /* 말풍선과 캐릭터를 아래쪽에 맞춰요 */
+  justify-content: flex-end;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 8px;
+}
+
+/* ----- 왼쪽: 말풍선/입력창 자리 ----- */
+#panel {
+  width: 250px;
+  margin-right: 14px;
+  margin-bottom: 40px;
+}
+
+.hidden { display: none !important; }
+
+#bubble {
+  position: relative;
+  background: #ffffff;
+  border: 2px solid #ff9ec4;
+  border-radius: 16px;
+  padding: 10px 14px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
+  cursor: pointer;           /* 클릭하면 사라진다는 표시 */
+}
+
+/* 말풍선 꼬리 (캐릭터 쪽을 가리키는 삼각형) */
+#bubble::after {
+  content: "";
+  position: absolute;
+  right: -10px;
+  bottom: 16px;
+  width: 0;
+  height: 0;
+  border-top: 8px solid transparent;
+  border-bottom: 8px solid transparent;
+  border-left: 10px solid #ff9ec4;
+}
+
+#bubbleName {
+  font-size: 11px;           /* 보낸 사람 이름은 작게 */
+  color: #d9558a;
+  font-weight: bold;
+  margin-bottom: 4px;
+}
+
+#bubbleText {
+  font-size: 15px;
+  color: #333;
+  line-height: 1.4;
+  word-break: break-all;
+  max-height: 110px;         /* 너무 긴 글은 잘라서 말풍선이 창 밖으로 안 나가게 */
+  overflow: hidden;
+  user-select: text;
+}
+
+#inputBox {
+  background: #ffffff;
+  border: 2px solid #ff9ec4;
+  border-radius: 16px;
+  padding: 8px 10px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
+}
+
+#textInput {
+  width: 100%;
+  box-sizing: border-box;
+  border: none;
+  outline: none;
+  font-size: 15px;
+  font-family: inherit;
+  background: transparent;
+  user-select: text;
+}
+
+/* ----- 오른쪽: 캐릭터 ----- */
+#character {
+  width: 160px;
+  height: 160px;
+  flex-shrink: 0;
+  -webkit-app-region: drag;  /* 이 영역을 마우스로 끌면 창이 움직여요 */
+}
+
+#charImg {
+  width: 160px;
+  height: 160px;
+  display: block;
+  -webkit-user-drag: none;
+  /* 가만히 있을 때 살짝 위아래로 움직이는 애니메이션 */
+  animation: float 2.4s ease-in-out infinite;
+}
+
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-8px); }
+}
+
+/* 이미지 파일이 하나도 없을 때를 위한 비상용 분홍 동그라미 */
+#character.noimg {
+  background: #ff9ec4;
+  border-radius: 50%;
+}
+#character.noimg #charImg { display: none; }

@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data:; style-src 'self'" />
+  <title>Desktop Buddy</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="stage">
+    <!-- 왼쪽: 말풍선 또는 입력창이 들어가는 자리 -->
+    <div id="panel">
+      <!-- 받은 메시지 / 내가 보낸 메시지를 보여주는 말풍선 -->
+      <div id="bubble" class="hidden">
+        <div id="bubbleName"></div>
+        <div id="bubbleText"></div>
+      </div>
+      <!-- 내가 말할 때 쓰는 입력창 -->
+      <div id="inputBox" class="hidden">
+        <input id="textInput" type="text" placeholder="Enter 보내기 / Esc 취소" autocomplete="off" />
+      </div>
+    </div>
+
+    <!-- 오른쪽: 캐릭터 (마우스로 끌어서 옮길 수 있는 영역) -->
+    <div id="character">
+      <img id="charImg" alt="캐릭터" />
+    </div>
+  </div>
+  <script src="renderer.js"></script>
+</body>
+</html>

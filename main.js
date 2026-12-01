@@ -1,0 +1,251 @@
+// ============================================================
+// main.js — 프로그램의 "본체" (Electron 메인 프로세스)
+// 트레이 아이콘, 캐릭터 창, 단축키, 메시지 처리를 모두 여기서 관리해요.
+// ============================================================
+
+const { app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, nativeImage, screen } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { pathToFileURL } = require('url');
+
+// ---------- 1. 설정 파일(config.json) 읽기 ----------
+const CONFIG_PATH = path.join(__dirname, 'config.json');
+const DEFAULT_CONFIG = { myName: '나', hotkey: 'Ctrl+Alt+B', bubbleSeconds: 5 };
+
+function loadConfig() {
+  try {
+    // 메모장으로 저장하면 맨 앞에 보이지 않는 글자(BOM)가 붙을 수 있어서 제거해요.
+    const raw = fs.readFileSync(CONFIG_PATH, 'utf8').replace(/^﻿/, '');
+    const cfg = { ...DEFAULT_CONFIG, ...JSON.parse(raw) };
+    // 말풍선 시간이 이상한 값이면 기본값(5초)을 써요.
+    if (typeof cfg.bubbleSeconds !== 'number' || cfg.bubbleSeconds <= 0) {
+      cfg.bubbleSeconds = DEFAULT_CONFIG.bubbleSeconds;
+    }
+    return cfg;
+  } catch (err) {
+    console.warn('[설정] config.json을 읽지 못해서 기본값을 써요:', err.message);
+    return { ...DEFAULT_CONFIG };
+  }
+}
+const config = loadConfig();
+
+// ---------- 2. 상태 변수들 ----------
+const WIN_WIDTH = 440;            // 캐릭터 창 크기 (말풍선 + 캐릭터가 들어갈 만큼)
+const WIN_HEIGHT = 230;
+const CLOSE_AFTER_SEND_MS = 3000; // 메시지를 보낸 뒤 캐릭터가 사라지기까지의 시간 (3초)
+
+let tray = null;
+let win = null;
+let isQuitting = false;
+let dnd = false;                  // 방해 금지 상태 (true면 캐릭터를 안 띄움)
+const queue = [];                 // 아직 못 보여준 받은 메시지들 [{ sender, content }]
+let state = 'idle';               // 'idle'(숨김) | 'input'(입력창) | 'sent'(보낸 직후) | 'message'(받은 메시지)
+let hideTimer = null;
+
+// ---------- 3. 캐릭터 이미지 경로 ----------
+const CHARACTER_DIR = path.join(__dirname, 'assets', 'character');
+
+// 이미지 주소를 돌려줘요. talk.png가 없으면 idle.png를 대신 써요.
+// 뒤에 ?t=시간 을 붙이는 건, 파일을 바꿔 끼웠을 때 바로 새 그림이 보이게 하려는 거예요.
+function getImageUrls() {
+  const idlePath = path.join(CHARACTER_DIR, 'idle.png');
+  const talkPath = path.join(CHARACTER_DIR, 'talk.png');
+  const stamp = Date.now();
+  const idleUrl = pathToFileURL(idlePath).href + '?t=' + stamp;
+  const talkUrl = fs.existsSync(talkPath) ? pathToFileURL(talkPath).href + '?t=' + stamp : idleUrl;
+  return { idle: idleUrl, talk: talkUrl };
+}
+
+// ---------- 4. 캐릭터 창 만들기 ----------
+let rendererReady = null; // 화면 파일이 다 불러와졌는지 기다리는 약속(Promise)
+
+function createCharacterWindow() {
+  // 화면 오른쪽 아래 (작업 표시줄 위) 에 처음 위치시켜요.
+  const area = screen.getPrimaryDisplay().workArea;
+  win = new BrowserWindow({
+    width: WIN_WIDTH,
+    height: WIN_HEIGHT,
+    x: area.x + area.width - WIN_WIDTH - 20,
+    y: area.y + area.height - WIN_HEIGHT - 10,
+    frame: false,          // 테두리 없음
+    transparent: true,     // 배경 투명
+    alwaysOnTop: true,     // 항상 다른 창 위에
+    skipTaskbar: true,     // 작업 표시줄에 안 보이게
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    hasShadow: false,
+    show: false,           // 처음엔 숨겨둠
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  win.setAlwaysOnTop(true, 'screen-saver'); // 전체화면 프로그램 위에도 뜨게
+
+  // 창을 "닫기"로 닫아버리면 프로그램이 꼬이니까, 닫는 대신 숨겨요.
+  win.on('close', (e) => {
+    if (!isQuitting) {
+      e.preventDefault();
+      hideCharacter();
+    }
+  });
+
+  rendererReady = win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+}
+
+// 화면(renderer)에 신호를 보내요.
+async function sendToRenderer(channel, payload) {
+  await rendererReady;
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+// ---------- 5. 캐릭터 보이기 / 숨기기 ----------
+function clearHideTimer() {
+  if (hideTimer) {
+    clearTimeout(hideTimer);
+    hideTimer = null;
+  }
+}
+
+function hideCharacter() {
+  clearHideTimer();
+  state = 'idle';
+  sendToRenderer('reset');
+  if (win && !win.isDestroyed()) win.hide();
+  updateTrayTooltip();
+  // 숨긴 뒤 잠깐 있다가, 쌓인 메시지가 있으면 다음 걸 보여줘요.
+  setTimeout(processQueue, 500);
+}
+
+// 내가 말하기: 캐릭터를 부르고 입력창을 열어요. (단축키 / 트레이 메뉴)
+async function summonCharacter() {
+  clearHideTimer();
+  state = 'input';
+  await sendToRenderer('show-input', { images: getImageUrls(), myName: config.myName });
+  win.show();   // 입력창은 글자를 쳐야 하니까 창에 포커스를 줘요.
+  win.focus();
+  win.webContents.focus();
+}
+
+// 받은 메시지 하나를 말풍선으로 보여줘요.
+async function showMessage({ sender, content }) {
+  clearHideTimer();
+  state = 'message';
+  await sendToRenderer('show-message', { sender, content, images: getImageUrls() });
+  win.showInactive(); // 지금 하던 작업을 방해하지 않게 포커스는 안 가져가요.
+  hideTimer = setTimeout(hideCharacter, config.bubbleSeconds * 1000);
+}
+
+// 쌓인 메시지를 하나 꺼내서 보여줘요. (방해 금지 중이거나 이미 뭔가 떠 있으면 기다려요)
+function processQueue() {
+  if (dnd || state !== 'idle' || queue.length === 0) return;
+  showMessage(queue.shift());
+  updateTrayTooltip();
+}
+
+// ---------- 6. ★ 메시지 받기 — 다음 단계에서 서버가 이 함수만 부르면 돼요 ★ ----------
+function receiveMessage(senderName, content) {
+  console.log(`[받음] ${senderName}: ${content}`);
+  queue.push({ sender: senderName, content });
+  updateTrayTooltip();
+  processQueue(); // 방해 금지 중이면 아무것도 안 하고 queue에 쌓여 있어요.
+}
+
+// ---------- 7. 화면(renderer)에서 오는 신호 처리 ----------
+ipcMain.on('send-message', (_event, text) => {
+  const clean = String(text || '').trim();
+  if (!clean) return;
+  // 지금은 서버가 없으니 기록만 해요. (다음 단계에서 여기서 서버로 보내면 돼요)
+  console.log(`[보냄] ${config.myName}: ${clean}`);
+  clearHideTimer();
+  state = 'sent';
+  hideTimer = setTimeout(hideCharacter, CLOSE_AFTER_SEND_MS); // 3초 뒤 사라짐
+});
+
+ipcMain.on('cancel-input', () => hideCharacter());   // Esc
+ipcMain.on('dismiss-bubble', () => hideCharacter()); // 말풍선 클릭
+
+// ---------- 8. 트레이 (작업 표시줄 오른쪽 아래 아이콘) ----------
+// 파일 없이 코드로 분홍 동그라미 16x16 아이콘을 그려요.
+function createTrayIcon() {
+  const size = 16;
+  const buf = Buffer.alloc(size * size * 4);
+  const c = (size - 1) / 2;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dist = Math.hypot(x - c, y - c);
+      const i = (y * size + x) * 4;
+      if (dist <= 7.2) {
+        const edge = dist > 6 ? 0.8 : 1; // 가장자리는 살짝 진하게
+        buf[i] = Math.round(0xc4 * edge); // B (순서가 B,G,R,A 예요)
+        buf[i + 1] = Math.round(0x9e * edge); // G
+        buf[i + 2] = Math.round(0xff * edge); // R
+        buf[i + 3] = 255; // 불투명
+      }
+    }
+  }
+  return nativeImage.createFromBitmap(buf, { width: size, height: size });
+}
+
+function updateTrayTooltip() {
+  if (!tray) return;
+  let tip = '데스크톱 버디';
+  if (dnd) tip += ' (방해 금지 중)';
+  if (queue.length > 0) tip += ` - 쌓인 메시지 ${queue.length}개`;
+  tray.setToolTip(tip);
+}
+
+function buildTrayMenu() {
+  return Menu.buildFromTemplate([
+    { label: '캐릭터 부르기', click: () => summonCharacter() },
+    { label: '테스트 메시지 받기', click: () => receiveMessage('테스트', '안녕! 잘 되나 확인 중') },
+    { label: dnd ? '방해 금지 끄기' : '방해 금지 켜기', click: () => toggleDnd() },
+    { type: 'separator' },
+    { label: '종료', click: () => app.quit() },
+  ]);
+}
+
+function toggleDnd() {
+  dnd = !dnd;
+  console.log(`[방해 금지] ${dnd ? '켜짐' : '꺼짐'}`);
+  tray.setContextMenu(buildTrayMenu()); // 메뉴 글자("켜기/끄기")를 새로 만들어요.
+  updateTrayTooltip();
+  if (!dnd) processQueue(); // 꺼지면 쌓인 메시지를 하나씩 보여줘요.
+}
+
+function createTray() {
+  tray = new Tray(createTrayIcon());
+  tray.setContextMenu(buildTrayMenu());
+  tray.on('click', () => summonCharacter()); // 왼쪽 클릭으로도 캐릭터를 부를 수 있어요.
+  updateTrayTooltip();
+}
+
+// ---------- 9. 프로그램 시작 ----------
+// 두 번 실행 막기: 이미 실행 중이면 새로 켜진 쪽은 바로 끝내요.
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => summonCharacter()); // 또 실행하면 캐릭터를 불러줘요.
+
+  app.whenReady().then(() => {
+    createCharacterWindow();
+    createTray();
+
+    // 전역 단축키 (다른 프로그램을 쓰는 중에도 동작해요)
+    const ok = globalShortcut.register(config.hotkey, () => summonCharacter());
+    if (!ok) console.warn(`[단축키] ${config.hotkey} 등록 실패 (다른 프로그램이 이미 쓰는 중일 수 있어요)`);
+    else console.log(`[단축키] ${config.hotkey} 등록됨`);
+  });
+
+  // 창이 없어져도 트레이에 계속 남아 있어야 하니까, 아무것도 안 해요.
+  app.on('window-all-closed', () => {});
+  app.on('before-quit', () => { isQuitting = true; });
+  app.on('will-quit', () => globalShortcut.unregisterAll());
+}
+
+// 다음 단계에서 서버 코드가 불러다 쓸 수 있게 내보내요.
+module.exports = { receiveMessage, summonCharacter, toggleDnd };
