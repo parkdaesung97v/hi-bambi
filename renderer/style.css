@@ -113,6 +113,25 @@ html, body {
   50%      { transform: translateY(-8px); }
 }
 
+/* 메시지를 받았을 때 "폴짝폴짝" 두 번 뛰는 애니메이션 (약 0.75초)
+   - renderer.js 가 #charImg 에 hop 클래스를 붙이면 시작해요.
+   - 끝나면 클래스를 떼는데, 그러면 원래의 둥둥(float) 움직임으로 자연스럽게 돌아와요.
+   - 뛰는 높이(-26px)는 캐릭터 위쪽 빈 공간(약 62px)보다 훨씬 작아서 창 밖으로 안 잘려요. */
+#charImg.hop {
+  transform-origin: 50% 100%;         /* 발(아래쪽)을 기준으로 찌그러지게 해요 */
+  animation: hop 0.75s ease-out 1;    /* float 대신 hop 을 한 번만 실행 */
+}
+
+@keyframes hop {
+  0%   { transform: translateY(0)     scale(1, 1); }
+  15%  { transform: translateY(-26px) scale(0.97, 1.04); } /* 첫 번째 점프 꼭대기 */
+  30%  { transform: translateY(0)     scale(1.05, 0.94); } /* 착지하며 살짝 납작 */
+  38%  { transform: translateY(0)     scale(1, 1); }
+  53%  { transform: translateY(-22px) scale(0.97, 1.04); } /* 두 번째 점프 (조금 낮게) */
+  68%  { transform: translateY(0)     scale(1.05, 0.94); } /* 착지 */
+  80%, 100% { transform: translateY(0) scale(1, 1); }
+}
+
 /* 이미지 파일이 하나도 없을 때를 위한 비상용 분홍 동그라미 */
 #character.noimg {
   background: #ff9ec4;

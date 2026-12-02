@@ -98,9 +98,41 @@ function endDrag() {
 characterBox.addEventListener('pointerup', endDrag);
 characterBox.addEventListener('pointercancel', endDrag);
 
+// ----- 반갑게 "폴짝폴짝" 뛰기 (메시지를 받았을 때만) -----
+// 본체(main.js)는 화면에 신호를 보낸 "다음에" 창을 보여줘요.
+// 그래서 신호를 받자마자 뛰면 앞부분이 창이 보이기 전에 지나가 버려요.
+// 그래서 아주 잠깐(0.15초) 기다렸다가, 창이 보인 뒤에 뛰기 시작해요.
+const HOP_START_DELAY_MS = 150;
+let hopTimer = null;
+
+function startHop() {
+  stopHop();
+  hopTimer = setTimeout(() => {
+    hopTimer = null;
+    // 클래스를 뗐다가 다시 붙여야 같은 메시지가 연달아 와도 매번 처음부터 다시 뛰어요.
+    charImg.classList.remove('hop');
+    void charImg.offsetWidth; // (브라우저에게 "지금 한번 계산해"라고 시키는 줄이에요. 지우면 안 돼요)
+    charImg.classList.add('hop');
+  }, HOP_START_DELAY_MS);
+}
+
+function stopHop() {
+  if (hopTimer) {
+    clearTimeout(hopTimer);
+    hopTimer = null;
+  }
+  charImg.classList.remove('hop'); // 떼면 원래 둥둥 움직임으로 돌아가요
+}
+
+// 뛰기가 끝나면 클래스를 떼서 둥둥(float)으로 돌아가요.
+charImg.addEventListener('animationend', (e) => {
+  if (e.animationName === 'hop') charImg.classList.remove('hop');
+});
+
 // ----- 화면 비우기 -----
 function resetView() {
   overInteractive = false; // 본체도 숨길 때/보일 때 "클릭 통과" 상태로 되돌려요
+  stopHop();               // 숨길 때나 새로 보여줄 때는 뛰던 것도 멈춰요
   endDrag();
   bubble.classList.add('hidden');
   inputBox.classList.add('hidden');
@@ -127,6 +159,7 @@ window.buddy.onShowMessage(({ sender, content, images, sound }) => {
   bubbleName.textContent = sender;
   bubbleText.textContent = content;
   bubble.classList.remove('hidden');
+  startHop(); // 반갑게 폴짝폴짝! (내가 말할 때(입력창)는 뛰지 않아요)
 });
 
 window.buddy.onReset(resetView);
