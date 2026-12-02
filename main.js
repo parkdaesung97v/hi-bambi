@@ -7,10 +7,12 @@ const { app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, nativeImage, sc
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
+const { createNetwork } = require('./network'); // 서버와 주고받는 부분
 
 // ---------- 1. 설정 파일(config.json) 읽기 ----------
-const CONFIG_PATH = path.join(__dirname, 'config.json');
-const DEFAULT_CONFIG = { myName: '나', hotkey: 'Ctrl+Alt+B', bubbleSeconds: 5, sound: true };
+// (시험할 때만 DESKTOP_BUDDY_CONFIG 환경변수로 다른 설정 파일을 쓸 수 있어요. 평소에는 config.json 이에요.)
+const CONFIG_PATH = process.env.DESKTOP_BUDDY_CONFIG || path.join(__dirname, 'config.json');
+const DEFAULT_CONFIG = { myName: '나', hotkey: 'Ctrl+Alt+B', bubbleSeconds: 5, sound: true, serverUrl: '', roomKey: '' };
 
 function loadConfig() {
   try {
@@ -43,6 +45,8 @@ let dnd = false;                  // 방해 금지 상태 (true면 캐릭터를 
 const queue = [];                 // 아직 못 보여준 받은 메시지들 [{ sender, content }]
 let state = 'idle';               // 'idle'(숨김) | 'input'(입력창) | 'sent'(보낸 직후) | 'message'(받은 메시지)
 let hideTimer = null;
+let network = null;               // 서버와의 연결 (network.js)
+let netStatus = 'off';            // 'off'(혼자 모드) | 'connecting'(연결 중) | 'connected'(연결됨) | 'rejected'(비밀번호 틀림)
 
 // ---------- 3. 캐릭터 이미지 경로 ----------
 const CHARACTER_DIR = path.join(__dirname, 'assets', 'character');
@@ -172,14 +176,30 @@ function receiveMessage(senderName, content) {
 }
 
 // ---------- 7. 화면(renderer)에서 오는 신호 처리 ----------
-ipcMain.on('send-message', (_event, text) => {
-  const clean = String(text || '').trim();
-  if (!clean) return;
-  // 지금은 서버가 없으니 기록만 해요. (다음 단계에서 여기서 서버로 보내면 돼요)
+// 연결이 안 되어서 못 보냈을 때 말풍선에 보여줄 글
+const NOT_SENT_TEXT = {
+  connecting: '아직 연결 중이라 못 보냈어',
+  rejected: '방 비밀번호가 안 맞아서 못 보냈어',
+  off: '서버 주소가 없어서 못 보냈어',
+};
+
+// 화면이 "이 글 보내줘" 하면 서버로 보내고, 결과({ ok, text })를 화면에 알려줘요.
+ipcMain.handle('send-message', (_event, text) => {
+  const clean = String(text || '').trim().slice(0, 200); // 서버도 200자까지만 받아요
+  if (!clean) return { ok: false, text: '' };
+
+  const result = network ? network.send(clean) : { ok: false, reason: 'off' };
+  if (!result.ok) {
+    // 못 보냈으면 숨기지 않아요. 화면이 이유를 말풍선으로 보여주고, 입력한 글도 그대로 남겨둬요.
+    console.log(`[보냄 실패] ${result.reason}`);
+    return { ok: false, text: NOT_SENT_TEXT[result.reason] || NOT_SENT_TEXT.connecting };
+  }
+
   console.log(`[보냄] ${config.myName}: ${clean}`);
   clearHideTimer();
   state = 'sent';
   hideTimer = setTimeout(hideCharacter, CLOSE_AFTER_SEND_MS); // 3초 뒤 사라짐
+  return { ok: true };
 });
 
 // 마우스가 캐릭터/말풍선/입력창 위에 있으면 클릭을 받고, 투명한 곳에 있으면 클릭을 통과시켜요.
@@ -230,12 +250,24 @@ function createTrayIcon() {
   return nativeImage.createFromBitmap(buf, { width: size, height: size });
 }
 
+// 트레이 아이콘에 마우스를 올리면 보이는 글 (서버 연결 상태 포함)
+const NET_STATUS_TEXT = {
+  off: '서버 없음 (혼자 모드)',
+  connecting: '연결 중...',
+  connected: '연결됨',
+  rejected: '방 비밀번호가 안 맞아요',
+};
+
+function buildTooltip() {
+  let tip = `데스크톱 버디 - ${NET_STATUS_TEXT[netStatus]}`;
+  if (dnd) tip += ' / 방해 금지 중';
+  if (queue.length > 0) tip += ` / 쌓인 메시지 ${queue.length}개`;
+  return tip;
+}
+
 function updateTrayTooltip() {
   if (!tray) return;
-  let tip = '데스크톱 버디';
-  if (dnd) tip += ' (방해 금지 중)';
-  if (queue.length > 0) tip += ` - 쌓인 메시지 ${queue.length}개`;
-  tray.setToolTip(tip);
+  tray.setToolTip(buildTooltip());
 }
 
 function buildTrayMenu() {
@@ -275,6 +307,21 @@ if (!gotLock) {
     createCharacterWindow();
     createTray();
 
+    // 서버에 연결해요. 서버에서 메시지가 오면 receiveMessage 를 불러요.
+    // (방해 금지, 줄 세우기, 소리, 폴짝 뛰기는 모두 receiveMessage 안에서 처리돼요)
+    network = createNetwork({
+      serverUrl: config.serverUrl,
+      roomKey: config.roomKey,
+      name: String(config.myName).slice(0, 20),
+      onMessage: (from, text) => receiveMessage(from, text),
+      onStatusChange: (status) => {
+        netStatus = status;
+        console.log(`[연결 상태] ${NET_STATUS_TEXT[status]}`);
+        updateTrayTooltip();
+      },
+    });
+    network.start();
+
     // 전역 단축키 (다른 프로그램을 쓰는 중에도 동작해요)
     const ok = globalShortcut.register(config.hotkey, () => summonCharacter());
     if (!ok) console.warn(`[단축키] ${config.hotkey} 등록 실패 (다른 프로그램이 이미 쓰는 중일 수 있어요)`);
@@ -286,9 +333,10 @@ if (!gotLock) {
   app.on('before-quit', () => { isQuitting = true; });
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();
+    if (network) network.stop(); // 서버 연결을 닫아요.
     if (tray) tray.destroy(); // 종료할 때 트레이 아이콘이 "유령"처럼 남지 않게 지워요.
   });
 }
 
 // 다음 단계에서 서버 코드가 불러다 쓸 수 있게 내보내요.
-module.exports = { receiveMessage, summonCharacter, toggleDnd };
+module.exports = { receiveMessage, summonCharacter, toggleDnd, buildTooltip };

@@ -12,7 +12,8 @@ contextBridge.exposeInMainWorld('buddy', {
   onReset: (callback) => ipcRenderer.on('reset', () => callback()),
 
   // 화면 → 본체: 메시지 보내기 / 입력 취소(Esc) / 말풍선 클릭
-  sendMessage: (text) => ipcRenderer.send('send-message', text),
+  // 결과({ ok, text })를 돌려받아요. ok 가 false 면 text 가 "못 보낸 이유"예요.
+  sendMessage: (text) => ipcRenderer.invoke('send-message', text),
   cancelInput: () => ipcRenderer.send('cancel-input'),
   dismissBubble: () => ipcRenderer.send('dismiss-bubble'),
 

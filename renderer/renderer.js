@@ -175,13 +175,25 @@ textInput.addEventListener('keydown', (e) => {
     if (inputLocked) return;
     const text = textInput.value.trim();
     if (!text) return;
-    inputLocked = true;
-    window.buddy.sendMessage(text);
-    // 입력창을 내 말풍선으로 바꿔서 "보냈어요"를 보여줘요. (3초 뒤 본체가 캐릭터를 숨겨요)
-    inputBox.classList.add('hidden');
-    bubbleName.textContent = myName;
-    bubbleText.textContent = text;
-    bubble.classList.remove('hidden');
+    inputLocked = true; // 답이 올 때까지 또 보내지 못하게 잠가요
+    // 본체가 서버로 보내고 결과를 알려줘요: { ok: true } 또는 { ok: false, text: 못 보낸 이유 }
+    window.buddy.sendMessage(text).then((result) => {
+      if (result && result.ok) {
+        // 입력창을 내 말풍선으로 바꿔서 "보냈어요"를 보여줘요. (3초 뒤 본체가 캐릭터를 숨겨요)
+        inputBox.classList.add('hidden');
+        bubbleName.textContent = myName;
+        bubbleText.textContent = text;
+        bubble.classList.remove('hidden');
+      } else {
+        // 못 보냈어요. 몰래 사라지지 않게 이유를 말풍선으로 보여주고,
+        // 입력한 글은 그대로 남겨둬요. (연결되면 Enter 를 다시 누르면 돼요)
+        inputLocked = false;
+        bubbleName.textContent = '못 보냈어요';
+        bubbleText.textContent = (result && result.text) || '아직 연결 중이라 못 보냈어';
+        bubble.classList.remove('hidden');
+        textInput.focus();
+      }
+    });
   } else if (e.key === 'Escape') {
     e.preventDefault();
     window.buddy.cancelInput();
@@ -189,4 +201,17 @@ textInput.addEventListener('keydown', (e) => {
 });
 
 // ----- 말풍선을 클릭하면 사라져요 -----
-bubble.addEventListener('click', () => window.buddy.dismissBubble());
+bubble.addEventListener('click', () => {
+  // 입력창이 열려 있는 채로 "못 보냈어요" 말풍선이 떠 있을 때는, 말풍선만 닫고 입력은 계속하게 해요.
+  if (!inputBox.classList.contains('hidden')) {
+    bubble.classList.add('hidden');
+    textInput.focus();
+    return;
+  }
+  window.buddy.dismissBubble();
+});
+
+// 다시 글을 쓰기 시작하면 "못 보냈어요" 말풍선은 치워요.
+textInput.addEventListener('input', () => {
+  if (!inputBox.classList.contains('hidden')) bubble.classList.add('hidden');
+});
