@@ -129,8 +129,20 @@ charImg.addEventListener('animationend', (e) => {
   if (e.animationName === 'hop') charImg.classList.remove('hop');
 });
 
+// ----- 입력창은 두 가지로 써요: 메시지 쓰기 / 이름 쓰기 -----
+let askingName = false;
+const MESSAGE_INPUT = { placeholder: 'Enter 보내기 / Esc 취소', maxLength: 200 };
+const NAME_INPUT = { placeholder: '이름 (20자까지) / Enter 저장', maxLength: 20 };
+
+function setInputMode(mode) {
+  textInput.placeholder = mode.placeholder;
+  textInput.maxLength = mode.maxLength;
+}
+
 // ----- 화면 비우기 -----
 function resetView() {
+  askingName = false;
+  setInputMode(MESSAGE_INPUT);
   overInteractive = false; // 본체도 숨길 때/보일 때 "클릭 통과" 상태로 되돌려요
   stopHop();               // 숨길 때나 새로 보여줄 때는 뛰던 것도 멈춰요
   endDrag();
@@ -162,6 +174,40 @@ window.buddy.onShowMessage(({ sender, content, images, sound }) => {
   startHop(); // 반갑게 폴짝폴짝! (내가 말할 때(입력창)는 뛰지 않아요)
 });
 
+// ----- 본체가 "이름 물어봐!" 라고 했을 때 -----
+window.buddy.onShowName(({ images, currentName }) => {
+  resetView();
+  askingName = true;
+  setInputMode(NAME_INPUT);
+  setCharacterImage(images.talk, images.idle);
+  bubbleName.textContent = currentName ? '이름 바꾸기' : '처음 만났네!';
+  bubbleText.textContent = currentName ? '새 이름을 알려줘 (Esc 취소)' : '이름을 알려줘';
+  bubble.classList.remove('hidden');
+  inputBox.classList.remove('hidden');
+  textInput.value = currentName || '';
+  textInput.focus();
+  textInput.select(); // 바로 새 이름을 치면 예전 이름이 지워져요
+});
+
+// 이름 칸에서 Enter 를 눌렀을 때
+function submitName() {
+  const name = textInput.value.trim();
+  if (!name) return;
+  inputLocked = true;
+  window.buddy.saveName(name).then((result) => {
+    if (result && result.ok) {
+      askingName = false;
+      myName = result.name;
+      inputBox.classList.add('hidden');
+      bubbleName.textContent = result.name;
+    } else {
+      inputLocked = false;
+    }
+    bubbleText.textContent = (result && result.text) || '저장하지 못했어. 다시 해줘';
+    bubble.classList.remove('hidden');
+  });
+}
+
 window.buddy.onReset(resetView);
 
 // ----- 입력창 키 처리 -----
@@ -173,6 +219,7 @@ textInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     e.preventDefault();
     if (inputLocked) return;
+    if (askingName) return submitName();
     const text = textInput.value.trim();
     if (!text) return;
     inputLocked = true; // 답이 올 때까지 또 보내지 못하게 잠가요
@@ -202,6 +249,7 @@ textInput.addEventListener('keydown', (e) => {
 
 // ----- 말풍선을 클릭하면 사라져요 -----
 bubble.addEventListener('click', () => {
+  if (askingName) return textInput.focus(); // 이름을 묻는 말풍선은 클릭해도 안 사라져요
   // 입력창이 열려 있는 채로 "못 보냈어요" 말풍선이 떠 있을 때는, 말풍선만 닫고 입력은 계속하게 해요.
   if (!inputBox.classList.contains('hidden')) {
     bubble.classList.add('hidden');
@@ -213,5 +261,5 @@ bubble.addEventListener('click', () => {
 
 // 다시 글을 쓰기 시작하면 "못 보냈어요" 말풍선은 치워요.
 textInput.addEventListener('input', () => {
-  if (!inputBox.classList.contains('hidden')) bubble.classList.add('hidden');
+  if (!askingName && !inputBox.classList.contains('hidden')) bubble.classList.add('hidden');
 });

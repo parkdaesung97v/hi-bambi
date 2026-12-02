@@ -8,30 +8,20 @@ const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
 const { createNetwork } = require('./network'); // 서버와 주고받는 부분
+const { createConfigStore, cleanName } = require('./config-store'); // 설정 파일 읽고 저장하기
 
 // ---------- 1. 설정 파일(config.json) 읽기 ----------
-// (시험할 때만 DESKTOP_BUDDY_CONFIG 환경변수로 다른 설정 파일을 쓸 수 있어요. 평소에는 config.json 이에요.)
-const CONFIG_PATH = process.env.DESKTOP_BUDDY_CONFIG || path.join(__dirname, 'config.json');
-const DEFAULT_CONFIG = { myName: '나', hotkey: 'Ctrl+Alt+B', bubbleSeconds: 5, sound: true, serverUrl: '', roomKey: '' };
-
-function loadConfig() {
-  try {
-    // 메모장으로 저장하면 맨 앞에 보이지 않는 글자(BOM)가 붙을 수 있어서 제거해요.
-    const raw = fs.readFileSync(CONFIG_PATH, 'utf8').replace(/^﻿/, '');
-    const cfg = { ...DEFAULT_CONFIG, ...JSON.parse(raw) };
-    // 말풍선 시간이 이상한 값이면 기본값(5초)을 써요.
-    if (typeof cfg.bubbleSeconds !== 'number' || cfg.bubbleSeconds <= 0) {
-      cfg.bubbleSeconds = DEFAULT_CONFIG.bubbleSeconds;
-    }
-    // 알림음은 sound 가 false 일 때만 꺼요. (오타가 나도 기본값인 "켜짐"으로 둬요)
-    cfg.sound = cfg.sound !== false;
-    return cfg;
-  } catch (err) {
-    console.warn('[설정] config.json을 읽지 못해서 기본값을 써요:', err.message);
-    return { ...DEFAULT_CONFIG };
-  }
-}
-const config = loadConfig();
+// 설정은 내 계정의 데이터 폴더(윈도우: %APPDATA%\DesktopBuddy)에 있어요. npm start 로 켜도 같아요.
+// (시험할 때만 DESKTOP_BUDDY_CONFIG 환경변수로 다른 설정 파일을 쓸 수 있어요.)
+const CONFIG_PATH = process.env.DESKTOP_BUDDY_CONFIG || path.join(app.getPath('userData'), 'config.json');
+// 처음 켤 때 서버 주소 등을 가져올 "기본값 파일"
+//  - 설치된 프로그램: 설치 파일을 만들 때 같이 넣은 default-config.json
+//  - npm start: 이 프로젝트 폴더의 config.json
+const SEED_PATH = app.isPackaged
+  ? path.join(process.resourcesPath, 'default-config.json')
+  : path.join(__dirname, 'config.json');
+const configStore = createConfigStore({ configPath: CONFIG_PATH, seedPath: SEED_PATH });
+const config = configStore.load();
 
 // ---------- 2. 상태 변수들 ----------
 const WIN_WIDTH = 440;            // 캐릭터 창 크기 (말풍선 + 캐릭터가 들어갈 만큼)
@@ -43,7 +33,7 @@ let win = null;
 let isQuitting = false;
 let dnd = false;                  // 방해 금지 상태 (true면 캐릭터를 안 띄움)
 const queue = [];                 // 아직 못 보여준 받은 메시지들 [{ sender, content }]
-let state = 'idle';               // 'idle'(숨김) | 'input'(입력창) | 'sent'(보낸 직후) | 'message'(받은 메시지)
+let state = 'idle';               // 'idle'(숨김) | 'input'(입력창) | 'sent'(보낸 직후) | 'message'(받은 메시지) | 'name'(이름 묻는 중)
 let hideTimer = null;
 let network = null;               // 서버와의 연결 (network.js)
 let netStatus = 'off';            // 'off'(혼자 모드) | 'connecting'(연결 중) | 'connected'(연결됨) | 'rejected'(비밀번호 틀림)
@@ -138,15 +128,29 @@ function hideCharacter() {
   setTimeout(processQueue, 500);
 }
 
+// 글자를 쳐야 하는 창을 보여줄 때: 창에 포커스를 줘요.
+function showForTyping() {
+  setClickThrough(true);
+  win.show();
+  win.focus();
+  win.webContents.focus();
+}
+
 // 내가 말하기: 캐릭터를 부르고 입력창을 열어요. (단축키 / 트레이 메뉴)
 async function summonCharacter() {
+  if (!config.myName) return askName(); // 이름을 아직 모르면 이름부터 물어봐요
   clearHideTimer();
   state = 'input';
   await sendToRenderer('show-input', { images: getImageUrls(), myName: config.myName });
-  setClickThrough(true);
-  win.show();   // 입력창은 글자를 쳐야 하니까 창에 포커스를 줘요.
-  win.focus();
-  win.webContents.focus();
+  showForTyping();
+}
+
+// 이름 묻기: 처음 켰을 때, 그리고 트레이의 "내 이름 바꾸기"
+async function askName() {
+  clearHideTimer();
+  state = 'name';
+  await sendToRenderer('show-name', { images: getImageUrls(), currentName: config.myName });
+  showForTyping();
 }
 
 // 받은 메시지 하나를 말풍선으로 보여줘요.
@@ -225,6 +229,27 @@ ipcMain.on('drag-move', (_event, p) => {
 });
 ipcMain.on('drag-end', () => { dragStart = null; });
 
+// 이름 입력창에서 Enter: 저장하고, 그 이름으로 서버에 (다시) 연결해요.
+ipcMain.handle('save-name', (_event, raw) => {
+  const name = cleanName(raw);
+  if (!name) return { ok: false, text: '이름을 한 글자 이상 써줘' };
+
+  const changed = name !== config.myName;
+  config.myName = name;
+  const saved = configStore.save({ myName: name });
+  // 서버에는 접속할 때만 이름을 알려주니까, 이름이 바뀌면 다시 연결해야 해요.
+  if (changed) connectNetwork();
+
+  clearHideTimer();
+  state = 'sent';
+  hideTimer = setTimeout(hideCharacter, CLOSE_AFTER_SEND_MS);
+  return {
+    ok: true,
+    name,
+    text: saved ? `반가워, ${name}!` : '이름을 파일에 저장하지 못했어. 다시 켜면 또 물어볼게',
+  };
+});
+
 ipcMain.on('cancel-input', () => hideCharacter());   // Esc
 ipcMain.on('dismiss-bubble', () => hideCharacter()); // 말풍선 클릭
 
@@ -259,7 +284,7 @@ const NET_STATUS_TEXT = {
 };
 
 function buildTooltip() {
-  let tip = `데스크톱 버디 - ${NET_STATUS_TEXT[netStatus]}`;
+  let tip = `데스크톱 버디 - ${config.myName ? NET_STATUS_TEXT[netStatus] : '이름을 알려줘 (아직 연결 전)'}`;
   if (dnd) tip += ' / 방해 금지 중';
   if (queue.length > 0) tip += ` / 쌓인 메시지 ${queue.length}개`;
   return tip;
@@ -275,6 +300,15 @@ function buildTrayMenu() {
     { label: '캐릭터 부르기', click: () => summonCharacter() },
     { label: '테스트 메시지 받기', click: () => receiveMessage('테스트', '안녕! 잘 되나 확인 중') },
     { label: dnd ? '방해 금지 끄기' : '방해 금지 켜기', click: () => toggleDnd() },
+    { type: 'separator' },
+    { label: '내 이름 바꾸기', click: () => askName() },
+    {
+      label: app.isPackaged ? '컴퓨터 켤 때 자동 실행' : '컴퓨터 켤 때 자동 실행 (설치한 프로그램에서만)',
+      type: 'checkbox',
+      checked: config.autoStart,
+      enabled: app.isPackaged,
+      click: (item) => setAutoStart(item.checked),
+    },
     { type: 'separator' },
     { label: '종료', click: () => app.quit() },
   ]);
@@ -295,7 +329,55 @@ function createTray() {
   updateTrayTooltip();
 }
 
-// ---------- 9. 프로그램 시작 ----------
+// ---------- 9. 컴퓨터 켤 때 자동 실행 ----------
+// 설치된 프로그램일 때만 윈도우에 등록해요. (npm start 로 개발할 때는 아무것도 안 해요)
+function setAutoStart(on) {
+  config.autoStart = !!on;
+  configStore.save({ autoStart: config.autoStart });
+  if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: config.autoStart, enabled: config.autoStart });
+  if (tray) tray.setContextMenu(buildTrayMenu()); // 체크 표시를 새로 그려요
+  console.log(`[자동 실행] ${config.autoStart ? '켜짐' : '꺼짐'}`);
+}
+
+// 프로그램이 켜질 때: 설정과 윈도우의 등록 상태를 맞춰요.
+// (이미 등록돼 있으면 다시 쓰지 않아요. 작업 관리자에서 "사용 안 함"으로 바꾼 것을 덮어쓰지 않으려고요)
+function applyAutoStartAtLaunch() {
+  if (!app.isPackaged) return;
+  const registered = app.getLoginItemSettings().openAtLogin;
+  if (config.autoStart !== registered) app.setLoginItemSettings({ openAtLogin: config.autoStart });
+}
+
+// ---------- 10. 서버 연결 ----------
+// 서버에서 메시지가 오면 receiveMessage 를 불러요.
+// (방해 금지, 줄 세우기, 소리, 폴짝 뛰기는 모두 receiveMessage 안에서 처리돼요)
+function connectNetwork() {
+  if (network) network.stop(); // 예전 연결(예전 이름)은 닫아요
+  network = null;
+  netStatus = 'off';
+  if (!config.myName) {        // 이름이 없는 동안에는 서버에 연결하지 않아요
+    updateTrayTooltip();
+    return;
+  }
+  network = createNetwork({
+    serverUrl: config.serverUrl,
+    roomKey: config.roomKey,
+    name: config.myName,
+    configPath: CONFIG_PATH,
+    onMessage: (from, text) => receiveMessage(from, text),
+    onStatusChange: (status) => {
+      netStatus = status;
+      console.log(`[연결 상태] ${NET_STATUS_TEXT[status]}`);
+      updateTrayTooltip();
+    },
+  });
+  network.start();
+  updateTrayTooltip();
+}
+
+// ---------- 11. 프로그램 시작 ----------
+// 윈도우가 이 프로그램을 알아보는 이름표 (설치 파일의 appId 와 같게 해요)
+app.setAppUserModelId('com.desktopbuddy.app');
+
 // 두 번 실행 막기: 이미 실행 중이면 새로 켜진 쪽은 바로 끝내요.
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -307,20 +389,9 @@ if (!gotLock) {
     createCharacterWindow();
     createTray();
 
-    // 서버에 연결해요. 서버에서 메시지가 오면 receiveMessage 를 불러요.
-    // (방해 금지, 줄 세우기, 소리, 폴짝 뛰기는 모두 receiveMessage 안에서 처리돼요)
-    network = createNetwork({
-      serverUrl: config.serverUrl,
-      roomKey: config.roomKey,
-      name: String(config.myName).slice(0, 20),
-      onMessage: (from, text) => receiveMessage(from, text),
-      onStatusChange: (status) => {
-        netStatus = status;
-        console.log(`[연결 상태] ${NET_STATUS_TEXT[status]}`);
-        updateTrayTooltip();
-      },
-    });
-    network.start();
+    applyAutoStartAtLaunch();
+    connectNetwork();                 // 이름이 있으면 서버에 연결해요
+    if (!config.myName) askName();    // 이름이 없으면 먼저 물어봐요
 
     // 전역 단축키 (다른 프로그램을 쓰는 중에도 동작해요)
     const ok = globalShortcut.register(config.hotkey, () => summonCharacter());
@@ -339,4 +410,4 @@ if (!gotLock) {
 }
 
 // 다음 단계에서 서버 코드가 불러다 쓸 수 있게 내보내요.
-module.exports = { receiveMessage, summonCharacter, toggleDnd, buildTooltip };
+module.exports = { receiveMessage, summonCharacter, toggleDnd, buildTooltip, buildTrayMenu };

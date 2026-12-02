@@ -1,14 +1,54 @@
 {
   "name": "desktop-buddy",
-  "version": "0.1.0",
-  "description": "윈도우 데스크톱 캐릭터 메신저 (1단계: 내 컴퓨터에서만 동작)",
+  "productName": "DesktopBuddy",
+  "version": "0.3.0",
+  "description": "DesktopBuddy",
+  "author": "DesktopBuddy",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "make-images": "node tools/make-placeholder-images.js"
+    "make-images": "node tools/make-placeholder-images.js",
+    "dist": "node tools/make-build-files.js && electron-builder --win --publish never"
   },
   "license": "MIT",
   "devDependencies": {
-    "electron": "^45.5.0"
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.desktopbuddy.app",
+    "productName": "DesktopBuddy",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "package.json",
+      "main.js",
+      "network.js",
+      "config-store.js",
+      "preload.js",
+      "renderer/**/*",
+      "assets/character/*.png"
+    ],
+    "extraResources": [
+      {
+        "from": "build/default-config.json",
+        "to": "default-config.json"
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "데스크톱 버디",
+      "artifactName": "DesktopBuddy-Setup-${version}.${ext}"
+    }
   }
 }

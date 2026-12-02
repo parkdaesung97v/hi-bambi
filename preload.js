@@ -9,6 +9,9 @@ contextBridge.exposeInMainWorld('buddy', {
   // 본체 → 화면: 입력창 열기 / 받은 메시지 보여주기 / 초기화
   onShowInput: (callback) => ipcRenderer.on('show-input', (_e, data) => callback(data)),
   onShowMessage: (callback) => ipcRenderer.on('show-message', (_e, data) => callback(data)),
+  onShowName: (callback) => ipcRenderer.on('show-name', (_e, data) => callback(data)),
+  // 이름 저장하기. 결과({ ok, name, text })를 돌려받아요.
+  saveName: (name) => ipcRenderer.invoke('save-name', name),
   onReset: (callback) => ipcRenderer.on('reset', () => callback()),
 
   // 화면 → 본체: 메시지 보내기 / 입력 취소(Esc) / 말풍선 클릭

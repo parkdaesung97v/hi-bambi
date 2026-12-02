@@ -36,29 +36,44 @@
 
 보낸 메시지는 지금은 서버가 없어서 **콘솔(터미널 창)에 글자로만 기록**돼요.
 
+## 설치 파일 만들기
+
+```powershell
+npm run dist
+```
+
+`dist` 폴더에 `DesktopBuddy-Setup-버전.exe` 가 생겨요. 프로젝트의 `config.json` 에 있는 서버 주소와 방 비밀번호가 설치 파일 안에 들어가니, 믿는 친구에게만 주세요.
+
 ## 설정 바꾸기 (config.json)
 
-코드를 안 고치고 `config.json` 만 고치면 돼요. 저장한 뒤 프로그램을 껐다가 다시 켜세요.
+프로그램이 실제로 쓰는 설정 파일은 **`%APPDATA%\DesktopBuddy\config.json`** 이에요 (`npm start` 도 같아요).
+처음 켤 때 자동으로 만들어져요. 고쳐서 저장한 뒤 프로그램을 껐다가 다시 켜세요.
+(프로젝트 폴더의 `config.json` 은 처음 만들 때 가져갈 기본값이에요. 이름은 가져가지 않아요.)
 
 ```json
 {
-  "myName": "나",
+  "myName": "",
   "hotkey": "Ctrl+Alt+B",
   "bubbleSeconds": 5,
-  "sound": true
+  "sound": true,
+  "serverUrl": "wss://...",
+  "roomKey": "...",
+  "autoStart": true
 }
 ```
 
-- `myName` : 내 이름
+- `myName` : 내 이름 (비어 있으면 켤 때 물어봐요. 트레이의 "내 이름 바꾸기"로도 바꿔요)
+- `serverUrl`, `roomKey` : 서버 주소와 방 비밀번호
+- `autoStart` : 컴퓨터 켤 때 자동 실행 (설치한 프로그램에서만)
 - `hotkey` : 캐릭터를 부르는 단축키 (예: `Ctrl+Shift+M`)
 - `bubbleSeconds` : 받은 메시지 말풍선이 떠 있는 시간(초)
 - `sound` : 메시지를 받을 때 나는 알림음. `true` 면 켜짐, `false` 면 꺼짐
 
 ### 알림음 끄는 방법
 
-1. `config.json` 을 메모장으로 열어요.
+1. `%APPDATA%\DesktopBuddy\config.json` 을 메모장으로 열어요.
 2. `"sound": true` 를 `"sound": false` 로 바꿔요. (따옴표와 쉼표는 그대로 두세요)
-3. 저장하고, 트레이 아이콘 우클릭 → "종료"로 끈 뒤 다시 `npm start` 로 켜요.
+3. 저장하고, 트레이 아이콘 우클릭 → "종료"로 끈 뒤 다시 켜요.
 
 다시 켜고 싶으면 `true` 로 되돌리면 돼요. 방해 금지 중에는 설정과 상관없이 소리가 나지 않아요.
 알림음은 파일이 아니라 프로그램이 직접 만드는 소리라서, 소리 파일을 따로 넣을 필요가 없어요.

@@ -20,6 +20,7 @@ const CLOSE_BAD_KEY = 4001;                   // 서버가 "비밀번호 틀림"
 // (keepaliveMs 부터 retryDelaysMs 까지 네 개는 시험할 때 시간을 줄이려고 만든 선택 항목이에요. 평소에는 위의 기본값을 써요.)
 function createNetwork({
   serverUrl, roomKey, name, onMessage, onStatusChange,
+  configPath = '설정 파일(%APPDATA%\\DesktopBuddy\\config.json)', // 안내 문구에 보여줄 설정 파일 위치
   keepaliveMs = KEEPALIVE_MS, pongWaitMs = PONG_WAIT_MS, handshakeWaitMs = HANDSHAKE_WAIT_MS, retryDelaysMs = RETRY_DELAYS_MS,
 }) {
   let ws = null;
@@ -45,9 +46,9 @@ function createNetwork({
     retryTimer = keepaliveTimer = pongTimer = handshakeTimer = null;
   }
 
-  // 비밀번호가 틀리면 계속 다시 시도해도 소용없어요. config.json 을 고치고 다시 켜야 해요.
+  // 비밀번호가 틀리면 계속 다시 시도해도 소용없어요. 설정 파일을 고치고 다시 켜야 해요.
   function giveUpBadKey() {
-    console.warn('[연결] 방 비밀번호가 맞지 않아요. config.json 의 roomKey 를 확인해 주세요.');
+    console.warn(`[연결] 방 비밀번호가 맞지 않아요. ${configPath} 의 roomKey 를 확인해 주세요.`);
     stopped = true;
     clearTimers();
     dropSocket();
@@ -185,7 +186,7 @@ function createNetwork({
       valid = (u.protocol === 'ws:' || u.protocol === 'wss:') && typeof roomKey === 'string' && roomKey.length > 0;
     } catch { /* 주소가 이상함 */ }
     if (!valid) {
-      console.log('[연결] config.json 에 serverUrl(ws:// 또는 wss://)과 roomKey 가 없어서 서버에 연결하지 않아요');
+      console.log(`[연결] ${configPath} 에 serverUrl(ws:// 또는 wss://)과 roomKey 가 없어서 서버에 연결하지 않아요`);
       return setStatus('off');
     }
     stopped = false;
