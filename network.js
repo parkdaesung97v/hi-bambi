@@ -45,6 +45,15 @@ function createNetwork({
     retryTimer = keepaliveTimer = pongTimer = handshakeTimer = null;
   }
 
+  // 비밀번호가 틀리면 계속 다시 시도해도 소용없어요. config.json 을 고치고 다시 켜야 해요.
+  function giveUpBadKey() {
+    console.warn('[연결] 방 비밀번호가 맞지 않아요. config.json 의 roomKey 를 확인해 주세요.');
+    stopped = true;
+    clearTimers();
+    dropSocket();
+    setStatus('rejected');
+  }
+
   // 지금 연결을 조용히 버려요 (이 연결에서 오는 소식은 더 이상 안 들어요)
   function dropSocket() {
     const old = ws;
@@ -108,6 +117,12 @@ function createNetwork({
         setStatus('connected');
         console.log('[연결] 서버에 연결됐어요');
         startKeepalive(sock);
+      } else if (msg.type === 'rejected') {
+        // 서버가 끊기 전에 이유를 알려줘요. (Render 를 거치면 끊을 때의 번호가 안 와서 이 메시지로 알아요)
+        if (msg.reason === 'bad key') return giveUpBadKey();
+        console.log('[연결] 서버가 지금은 받아주지 않아요');
+        dropSocket();
+        scheduleReconnect();
       } else if (msg.type === 'pong') {
         clearTimeout(pongTimer); // 서버가 살아 있어요
         pongTimer = null;
@@ -120,14 +135,7 @@ function createNetwork({
     sock.onclose = (event) => {
       if (ws !== sock) return;
       dropSocket();
-      if (event.code === CLOSE_BAD_KEY) {
-        // 비밀번호가 틀리면 계속 다시 시도해도 소용없어요. config.json 을 고치고 다시 켜야 해요.
-        console.warn('[연결] 방 비밀번호가 맞지 않아요. config.json 의 roomKey 를 확인해 주세요.');
-        stopped = true;
-        clearTimers();
-        setStatus('rejected');
-        return;
-      }
+      if (event.code === CLOSE_BAD_KEY) return giveUpBadKey();
       console.log('[연결] 연결이 끊어졌어요');
       scheduleReconnect();
     };
