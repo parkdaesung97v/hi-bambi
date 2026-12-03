@@ -356,7 +356,7 @@ const NET_STATUS_TEXT = {
 };
 
 function buildTooltip() {
-  let tip = `데스크톱 버디 - ${config.myName ? NET_STATUS_TEXT[netStatus] : '이름을 알려줘 (아직 연결 전)'}`;
+  let tip = `하이밤비 - ${config.myName ? NET_STATUS_TEXT[netStatus] : '이름을 알려줘 (아직 연결 전)'}`;
   if (dnd) tip += ' / 방해 금지 중';
   if (queue.length > 0) tip += ` / 쌓인 메시지 ${queue.length}개`;
   if (unreadCount > 0) tip += ` / 안 읽은 메시지 ${unreadCount}개`;

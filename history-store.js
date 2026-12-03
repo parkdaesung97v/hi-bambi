@@ -23,6 +23,22 @@ function monthKey(time) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
+// 시간(숫자) → "2026-12-04" (내 컴퓨터 시간 기준)
+function dateKey(time) {
+  return `${monthKey(time)}-${String(new Date(time).getDate()).padStart(2, '0')}`;
+}
+
+// "2026-12-04" → 그날 0시(start)와 다음 날 0시(end). 날짜 모양이 이상하면 null.
+function dayRange(date) {
+  const match = typeof date === 'string' && /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!match) return null;
+  const [year, month, day] = match.slice(1).map(Number);
+  if (year < 1970) return null;
+  const start = new Date(year, month - 1, day);
+  if (dateKey(start.getTime()) !== date) return null; // 2월 30일처럼 없는 날짜
+  return { start: start.getTime(), end: new Date(year, month - 1, day + 1).getTime() };
+}
+
 // 메시지 모양이 맞는 것만 화면에 보여줘요.
 function isMessage(m) {
   return !!m && typeof m === 'object' && Number.isFinite(m.time) && !Number.isNaN(new Date(m.time).getTime())
@@ -110,6 +126,56 @@ function createHistoryStore({ dir, readStatePath }) {
     return { items, cursor: null };
   }
 
+  // ----- 날짜 골라 보기 -----
+  // "그날 끝부분" 위치를 page() 의 cursor 모양으로 만들어요. 그날 기록이 없으면 null.
+  function cursorForDay(range) {
+    const month = monthKey(range.start);
+    const list = readMonth(month) || [];
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (isMessage(list[i]) && list[i].time >= range.start && list[i].time < range.end) {
+        return { month, index: i + 1 };
+      }
+    }
+    return null;
+  }
+
+  // 그날과 가장 가까운, 기록이 있는 날짜를 찾아요. 기록이 하나도 없으면 null.
+  function nearestDate(range) {
+    const target = monthKey(range.start);
+    const months = listMonths(); // 최신 달이 앞
+    const times = (month) => (readMonth(month) || []).filter(isMessage).map((m) => m.time);
+
+    let before = null; // 그날보다 앞에 있는 것 중 가장 늦은 시간
+    for (const month of months.filter((m) => m <= target)) {
+      const found = times(month).filter((t) => t < range.start);
+      if (found.length) { before = found.reduce((a, b) => Math.max(a, b)); break; }
+    }
+    let after = null;  // 그날보다 뒤에 있는 것 중 가장 이른 시간
+    for (const month of months.filter((m) => m >= target).reverse()) {
+      const found = times(month).filter((t) => t >= range.end);
+      if (found.length) { after = found.reduce((a, b) => Math.min(a, b)); break; }
+    }
+
+    if (before === null && after === null) return null;
+    if (before === null) return dateKey(after);
+    if (after === null) return dateKey(before);
+    // 며칠 떨어졌는지 비교해요. 똑같이 가까우면 앞(옛날) 날짜를 알려줘요.
+    const daysFrom = (t) => Math.abs(Math.round((dayRange(dateKey(t)).start - range.start) / 86400000));
+    return dateKey(daysFrom(before) <= daysFrom(after) ? before : after);
+  }
+
+  // 날짜를 골랐을 때.
+  //  - 기록이 있으면 { found: true, items, cursor }  (그날의 마지막 메시지가 맨 앞)
+  //  - 없으면        { found: false, nearest: "2026-12-03" 또는 null }
+  //  - 날짜 모양이 이상하면 null
+  function pageForDate(date, limit = PAGE_SIZE) {
+    const range = dayRange(date);
+    if (!range) return null;
+    const cursor = cursorForDay(range);
+    if (!cursor) return { found: false, nearest: nearestDate(range) };
+    return { found: true, ...page(cursor, limit) };
+  }
+
   // ----- 안 읽은 메시지 -----
   function getLastReadAt() {
     try {
@@ -164,7 +230,7 @@ function createHistoryStore({ dir, readStatePath }) {
     return ok;
   }
 
-  return { add, page, clear, countUnread, getLastReadAt, setLastReadAt };
+  return { add, page, pageForDate, clear, countUnread, getLastReadAt, setLastReadAt };
 }
 
 module.exports = { createHistoryStore, monthKey, PAGE_SIZE };

@@ -3,13 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'" />
-  <title>지난 메시지</title>
+  <title>하이밤비 - 지난 메시지</title>
   <link rel="stylesheet" href="history.css" />
 </head>
 <body>
-  <!-- 위: 메시지 목록 (최신이 맨 위) -->
+  <!-- 맨 위: 날짜 고르기 -->
+  <header>
+    <input id="dateInput" type="date" aria-label="날짜 고르기" />
+    <button id="latestButton" type="button">최신으로</button>
+  </header>
+  <!-- 옛날 날짜를 보는 중에 새 메시지가 오면 나타나요 -->
+  <button id="newButton" class="hidden" type="button">새 메시지가 있어요</button>
+  <!-- 가운데: 메시지 목록 (최신이 맨 위) -->
   <main id="scroll">
     <p id="empty" class="hidden">아직 기록이 없어요</p>
+    <!-- 고른 날짜에 기록이 없을 때 -->
+    <div id="noDay" class="hidden">
+      <p>이날은 기록이 없어요</p>
+      <p id="nearestLine">가장 가까운 기록: <button id="nearestButton" type="button"></button></p>
+    </div>
     <div id="list"></div>
     <button id="moreButton" class="hidden" type="button">이전 기록 더 보기</button>
   </main>

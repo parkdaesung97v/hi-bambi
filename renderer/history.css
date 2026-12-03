@@ -20,6 +20,36 @@ body { display: flex; flex-direction: column; }
 
 .hidden { display: none !important; }
 
+/* 맨 위: 날짜 고르기 */
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #f1d3de;
+  background: #ffffff;
+}
+#dateInput {
+  font-family: inherit;
+  font-size: 13px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid #d9a0b6;
+}
+
+/* "새 메시지가 있어요" 작은 알림 */
+#newButton {
+  align-self: center;
+  margin-top: 6px;
+  font-size: 12px;
+  padding: 4px 12px;
+  background: #ffe3ee;
+}
+
+/* 고른 날짜에 기록이 없을 때 */
+#noDay { text-align: center; color: #777; font-size: 13px; margin-top: 40px; }
+
 #empty { text-align: center; color: #999; font-size: 13px; margin-top: 40px; }
 
 /* 날짜 구분선 */

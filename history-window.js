@@ -36,7 +36,7 @@ function createHistoryWindow({ store, onViewed, onCleared }) {
       height,
       minWidth: 300,
       minHeight: 320,
-      title: '지난 메시지',
+      title: '하이밤비 - 지난 메시지',
       show: false,
       fullscreenable: false,
       autoHideMenuBar: true,
@@ -71,6 +71,12 @@ function createHistoryWindow({ store, onViewed, onCleared }) {
     if (!fromThisWindow(event)) return { items: [], cursor: null };
     const valid = cursor && typeof cursor.month === 'string' && Number.isInteger(cursor.index) && cursor.index >= 0;
     return store.page(valid ? { month: cursor.month, index: cursor.index } : null);
+  });
+
+  // 화면이 "이 날짜 기록 주세요" 할 때. 날짜 모양("2026-12-04")이 아니면 무시해요(null).
+  ipcMain.handle('history-date', (event, date) => {
+    if (!fromThisWindow(event) || typeof date !== 'string') return null;
+    return store.pageForDate(date); // 모양과 실제로 있는 날짜인지는 저장소가 확인해요
   });
 
   // "기록 지우기" 버튼: 한 번 물어보고 지워요.

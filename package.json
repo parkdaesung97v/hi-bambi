@@ -1,9 +1,9 @@
 {
   "name": "desktop-buddy",
   "productName": "DesktopBuddy",
-  "version": "0.4.0",
-  "description": "DesktopBuddy",
-  "author": "DesktopBuddy",
+  "version": "0.4.1",
+  "description": "하이밤비",
+  "author": "하이밤비",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
@@ -50,7 +50,8 @@
       "runAfterFinish": true,
       "createDesktopShortcut": "always",
       "createStartMenuShortcut": true,
-      "shortcutName": "데스크톱 버디",
+      "shortcutName": "하이밤비",
+      "uninstallDisplayName": "하이밤비 ${version}",
       "artifactName": "DesktopBuddy-Setup-${version}.${ext}"
     }
   }
