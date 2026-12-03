@@ -1,7 +1,7 @@
 {
   "name": "desktop-buddy",
   "productName": "DesktopBuddy",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "하이밤비",
   "author": "하이밤비",
   "main": "main.js",

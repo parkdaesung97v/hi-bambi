@@ -29,6 +29,7 @@ const DATA_DIR = path.dirname(CONFIG_PATH);
 const historyStore = createHistoryStore({
   dir: path.join(DATA_DIR, 'history'),
   readStatePath: path.join(DATA_DIR, 'read-state.json'),
+  syncStatePath: path.join(DATA_DIR, 'sync-state.json'),
 });
 
 // ---------- 2. 상태 변수들 ----------
@@ -43,11 +44,15 @@ let dnd = false;                  // 방해 금지 상태 (true면 캐릭터를 
 const queue = [];                 // 아직 못 보여준 받은 메시지들 [{ sender, content }]
 let state = 'idle';               // 'idle'(숨김) | 'input'(입력창) | 'sent'(보낸 직후) | 'message'(받은 메시지) | 'name'(이름 묻는 중)
 let hideTimer = null;
+let screenNumber = 0;             // 캐릭터 화면이 바뀔 때마다 1씩 커져요 (늦게 온 "보내기" 결과를 가려내려고)
 let network = null;               // 서버와의 연결 (network.js)
 let netStatus = 'off';            // 'off'(혼자 모드) | 'connecting'(연결 중) | 'connected'(연결됨) | 'rejected'(비밀번호 틀림)
 let lastReadAt = historyStore.getLastReadAt();            // 마지막으로 읽은 시간
 let unreadCount = historyStore.countUnread(lastReadAt);   // 안 읽은 메시지 수
-let lastMessageTime = lastReadAt; // 가장 최근에 기록한 메시지의 시간
+let lastMessageTime = Math.max(lastReadAt, historyStore.newestTime()); // 가장 최근에 기록한 메시지의 시간
+let firstSync = false;            // 새 컴퓨터라서 처음부터 전부 받는 중인지 (말풍선 없이, 읽은 것으로)
+let missed = [];                  // 자리를 비운 사이에 온 "남이 보낸" 메시지 (다 받은 뒤에 알려줘요)
+const alerted = new Set();        // 이미 말풍선으로 알린 메시지 번호 (다시 받아도 또 알리지 않게)
 let shownMessage = null;          // 지금 말풍선에 보이는 받은 메시지
 let historyWindow = null;         // "지난 메시지 보기" 창
 
@@ -132,6 +137,7 @@ function clearHideTimer() {
 
 function hideCharacter() {
   clearHideTimer();
+  screenNumber++;
   state = 'idle';
   shownMessage = null;
   sendToRenderer('reset');
@@ -154,6 +160,7 @@ function showForTyping() {
 async function summonCharacter() {
   if (!config.myName) return askName(); // 이름을 아직 모르면 이름부터 물어봐요
   clearHideTimer();
+  screenNumber++;
   state = 'input';
   await sendToRenderer('show-input', { images: getImageUrls(), myName: config.myName });
   showForTyping();
@@ -162,6 +169,7 @@ async function summonCharacter() {
 // 이름 묻기: 처음 켰을 때, 그리고 트레이의 "내 이름 바꾸기"
 async function askName() {
   clearHideTimer();
+  screenNumber++;
   state = 'name';
   await sendToRenderer('show-name', { images: getImageUrls(), currentName: config.myName });
   showForTyping();
@@ -188,20 +196,37 @@ function processQueue() {
 }
 
 // ---------- 지난 메시지 기록과 "안 읽음" ----------
-// 메시지 하나를 기록하고, 열려 있는 "지난 메시지" 창에도 알려줘요.
-function recordMessage(sender, content, mine) {
-  // 같은 순간(1000분의 1초)에 온 메시지도 구별되게, 시간이 항상 조금씩 커지게 해요.
-  lastMessageTime = Math.max(Date.now(), lastMessageTime + 1);
-  const message = { time: lastMessageTime, sender, content, mine };
-  const saved = historyStore.add(message);
-  if (saved && !mine) unreadCount++;
-  if (historyWindow) {
-    historyWindow.push(message);
-    if (historyWindow.isViewing()) markAllRead(); // 창을 보고 있으면 바로 읽은 거예요
-  }
+function refreshUnread() {
+  unreadCount = historyStore.countUnread(lastReadAt);
   updateTrayIcon();
   updateTrayTooltip();
-  return message;
+}
+
+// 메시지들을 기록하고, 열려 있는 "지난 메시지" 창에도 알려줘요.
+// quiet 가 true 면 "읽은 것"으로 해요. (새 컴퓨터에서 옛날 대화를 받아올 때)
+// 결과: { ok: 저장에 성공했는지, added: 새로 저장한 것들 }
+function saveMessages(messages, quiet = false) {
+  const { ok, added } = historyStore.addMany(messages);
+  for (const m of added) lastMessageTime = Math.max(lastMessageTime, m.time);
+
+  if (quiet) {
+    if (added.length) markReadUntil(lastMessageTime);
+  } else {
+    // 서버 시간과 내 컴퓨터 시계가 조금 달라도, 새로 받은 것은 꼭 "안 읽음"이 되게 해요.
+    const oldest = added.filter((m) => !m.mine).reduce((t, m) => Math.min(t, m.time), Infinity);
+    if (oldest <= lastReadAt) {
+      lastReadAt = oldest - 1;
+      historyStore.setLastReadAt(lastReadAt);
+    }
+  }
+
+  if (historyWindow && added.length) {
+    if (quiet || added.length > 50) historyWindow.reload(); // 아주 많으면 통째로 다시 불러와요
+    else added.forEach((m) => historyWindow.push(m));
+    if (historyWindow.isViewing()) markAllRead(); // 창을 보고 있으면 바로 읽은 거예요
+  }
+  refreshUnread();
+  return { ok, added };
 }
 
 // time 까지의 메시지를 읽은 것으로 해요.
@@ -209,30 +234,73 @@ function markReadUntil(time) {
   if (time <= lastReadAt) return;
   lastReadAt = time;
   historyStore.setLastReadAt(lastReadAt);
-  unreadCount = historyStore.countUnread(lastReadAt);
-  updateTrayIcon();
-  updateTrayTooltip();
+  refreshUnread();
 }
 
 function markAllRead() {
-  markReadUntil(Math.max(Date.now(), lastMessageTime));
+  markReadUntil(lastMessageTime);
 }
 
-// "기록 지우기"를 한 뒤
-function afterHistoryCleared() {
-  markAllRead();
-  unreadCount = historyStore.countUnread(lastReadAt);
-  updateTrayIcon();
+// 서버가 준 메시지를 내 기록의 모양으로 바꿔요. 보낸 사람 이름이 내 이름이면 "내가 보낸 것"이에요.
+const fromServer = (m) => ({ ...m, mine: m.sender === config.myName });
+
+// ---------- 6. ★ 메시지 받기 ★ ----------
+// 말풍선 줄에 세워요. (방해 금지 중이면 아무것도 안 하고 queue에 쌓여 있어요)
+function alertMessage(item) {
+  queue.push(item);
   updateTrayTooltip();
+  processQueue();
 }
 
-// ---------- 6. ★ 메시지 받기 — 다음 단계에서 서버가 이 함수만 부르면 돼요 ★ ----------
+// 내 컴퓨터 안에서만 만드는 메시지 (트레이의 "테스트 메시지 받기")
 function receiveMessage(senderName, content) {
-  console.log(`[받음] ${senderName}: ${content}`);
-  // 받은 순간 바로 기록해요. (방해 금지 중에 쌓아두는 메시지도 기록에는 남아요)
-  queue.push(recordMessage(senderName, content, false));
-  updateTrayTooltip();
-  processQueue(); // 방해 금지 중이면 아무것도 안 하고 queue에 쌓여 있어요.
+  lastMessageTime = Math.max(Date.now(), lastMessageTime + 1);
+  const message = { time: lastMessageTime, sender: senderName, content, mine: false };
+  saveMessages([message]);
+  alertMessage(message);
+}
+
+// 서버에서 지금 막 온 메시지. 저장에 실패하면 false (그러면 다시 받아와요)
+function receiveFromServer(incoming) {
+  const message = fromServer(incoming);
+  const { ok, added } = saveMessages([message]);
+  if (ok && added.length === 0) return true; // 이미 있는 메시지
+  if (!message.mine && !alerted.has(message.id)) {
+    alerted.add(message.id);
+    console.log(`[받음] ${message.sender}`);
+    alertMessage(message); // 저장에 실패해도 말풍선은 보여줘요
+  }
+  return ok;
+}
+
+// 연결할 때: 어디까지 갖고 있는지 알려주고, 새 컴퓨터인지 판단해요.
+function startSync() {
+  const lastId = historyStore.getLastId();
+  const sync = historyStore.getSyncState();
+  firstSync = sync.running || (lastId === 0 && !sync.serverWasEmpty);
+  if (firstSync && !sync.running) historyStore.setSyncState({ running: true, serverWasEmpty: false });
+  return lastId;
+}
+
+// 밀린 메시지 묶음이 왔어요.
+function receiveBacklog(list) {
+  const { ok, added } = saveMessages(list.map(fromServer), firstSync);
+  if (!firstSync) missed.push(...added.filter((m) => !m.mine && !alerted.has(m.id)));
+  return ok;
+}
+
+// 밀린 메시지를 다 받았어요. 알림은 여기서 한 번만 해요.
+function finishBacklog() {
+  historyStore.setSyncState({ running: false, serverWasEmpty: historyStore.getLastId() === 0 });
+  firstSync = false;
+  const list = missed;
+  missed = [];
+  list.forEach((m) => alerted.add(m.id));
+  if (list.length === 1) alertMessage(list[0]);
+  else if (list.length > 1) {
+    // time 이 없어서, 이 말풍선은 클릭해도 "읽음"이 되지 않아요. (지난 메시지 보기를 열면 읽음)
+    alertMessage({ sender: '밤비', content: `자리 비운 사이에 메시지 ${list.length}개 왔어` });
+  }
 }
 
 // ---------- 7. 화면(renderer)에서 오는 신호 처리 ----------
@@ -241,22 +309,28 @@ const NOT_SENT_TEXT = {
   connecting: '아직 연결 중이라 못 보냈어',
   rejected: '방 비밀번호가 안 맞아서 못 보냈어',
   off: '서버 주소가 없어서 못 보냈어',
+  tooFast: '너무 빨리 보냈어. 잠깐 뒤에 다시 해줘',
+  refused: '서버가 받지 않아서 못 보냈어',
+  noAnswer: '서버 답이 없어. 지난 메시지에 없으면 다시 보내줘',
 };
 
 // 화면이 "이 글 보내줘" 하면 서버로 보내고, 결과({ ok, text })를 화면에 알려줘요.
-ipcMain.handle('send-message', (_event, text) => {
+ipcMain.handle('send-message', async (_event, text) => {
   const clean = String(text || '').trim().slice(0, 200); // 서버도 200자까지만 받아요
   if (!clean) return { ok: false, text: '' };
 
-  const result = network ? network.send(clean) : { ok: false, reason: 'off' };
+  // 서버가 "잘 저장됐어"라고 답할 때까지 기다려요. (기록은 그 답을 받을 때 해요)
+  const before = screenNumber;
+  const result = network ? await network.send(clean) : { ok: false, reason: 'off' };
   if (!result.ok) {
     // 못 보냈으면 숨기지 않아요. 화면이 이유를 말풍선으로 보여주고, 입력한 글도 그대로 남겨둬요.
     console.log(`[보냄 실패] ${result.reason}`);
     return { ok: false, text: NOT_SENT_TEXT[result.reason] || NOT_SENT_TEXT.connecting };
   }
 
-  console.log(`[보냄] ${config.myName}: ${clean}`);
-  recordMessage(config.myName, clean, true); // 보내는 데 성공한 것만 기록해요
+  console.log(`[보냄] ${config.myName}`);
+  // 답을 기다리는 사이에 화면이 바뀌었으면(Esc, 다시 부르기 등), 지금 화면은 건드리지 않아요.
+  if (screenNumber !== before) return { ok: true };
   clearHideTimer();
   state = 'sent';
   hideTimer = setTimeout(hideCharacter, CLOSE_AFTER_SEND_MS); // 3초 뒤 사라짐
@@ -310,7 +384,8 @@ ipcMain.handle('save-name', (_event, raw) => {
 ipcMain.on('cancel-input', () => hideCharacter());   // Esc
 ipcMain.on('dismiss-bubble', () => {                 // 말풍선 클릭
   // 받은 메시지를 직접 클릭해서 닫았으면 그 메시지까지 읽은 거예요. (저절로 사라지면 안 읽음 그대로)
-  if (state === 'message' && shownMessage) markReadUntil(shownMessage.time);
+  // ("자리 비운 사이에…" 말풍선은 time 이 없어요. 내용을 본 게 아니라서 읽음으로 치지 않아요)
+  if (state === 'message' && shownMessage && shownMessage.time) markReadUntil(shownMessage.time);
   hideCharacter();
 });
 
@@ -446,7 +521,11 @@ function connectNetwork() {
     roomKey: config.roomKey,
     name: config.myName,
     configPath: CONFIG_PATH,
-    onMessage: (from, text) => receiveMessage(from, text),
+    getLastId: startSync,
+    onBacklog: receiveBacklog,
+    onBacklogDone: finishBacklog,
+    onMessage: receiveFromServer,
+    onSaved: (message) => saveMessages([fromServer(message)]).ok,
     onStatusChange: (status) => {
       netStatus = status;
       console.log(`[연결 상태] ${NET_STATUS_TEXT[status]}`);
@@ -470,7 +549,7 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     createCharacterWindow();
-    historyWindow = createHistoryWindow({ store: historyStore, onViewed: markAllRead, onCleared: afterHistoryCleared });
+    historyWindow = createHistoryWindow({ store: historyStore, onViewed: markAllRead });
     createTray();
 
     applyAutoStartAtLaunch();

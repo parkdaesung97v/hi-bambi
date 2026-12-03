@@ -100,13 +100,5 @@ button:disabled { opacity: 0.5; cursor: default; }
 
 #moreButton { display: block; margin: 8px auto 0; }
 
-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 12px;
-  border-top: 1px solid #f1d3de;
-  background: #ffffff;
-}
-#notice { font-size: 12px; color: #b33; }
+#notice { margin: 0; padding: 6px 12px; font-size: 12px; color: #b33; background: #ffffff; }
+#notice:empty { display: none; }

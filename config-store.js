@@ -25,6 +25,11 @@ const SEED_KEYS = ['serverUrl', 'roomKey', 'hotkey', 'bubbleSeconds', 'sound'];
 
 const NAME_MAX = 20;
 
+// 이제는 쓰지 않는 예전(Render) 서버 주소. 덮어서 설치한 사람의 설정에 이 주소가 남아 있으면
+// 기본값 파일의 새 주소로 바꿔줘요. (직접 다른 주소를 적은 경우는 건드리지 않아요)
+const OLD_SERVER_URLS = ['wss://desktop-buddy-server-bib2.onrender.com'];
+const isOldServer = (url) => typeof url === 'string' && OLD_SERVER_URLS.includes(url.trim().replace(/\/+$/, ''));
+
 // 이름 정리: 앞뒤 빈칸을 없애고 20자까지만 (이모지도 1글자로 세요)
 function cleanName(raw) {
   const oneLine = String(raw || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
@@ -88,7 +93,15 @@ function createConfigStore({ configPath, seedPath }) {
       return cfg;
     }
     try {
-      return normalize({ ...DEFAULT_CONFIG, ...readJson(configPath) });
+      const cfg = normalize({ ...DEFAULT_CONFIG, ...readJson(configPath) });
+      if (isOldServer(cfg.serverUrl)) {
+        const next = pickSeed(seedPath).serverUrl;
+        if (next && !isOldServer(next)) {
+          cfg.serverUrl = next;
+          if (save({ serverUrl: next })) console.log('[설정] 서버 주소를 새 주소로 바꿨어요');
+        }
+      }
+      return cfg;
     } catch (err) {
       // 파일이 망가졌으면 건드리지 않고, 이번에는 기본값으로 켜요.
       console.warn(`[설정] ${configPath} 를 읽지 못해서 기본값을 써요:`, err.message);

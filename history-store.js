@@ -3,7 +3,10 @@
 //
 //  - 기록은 history 폴더에 "한 달에 파일 하나"씩 저장해요. (예: 2026-12.json)
 //  - 파일 안에는 메시지가 오래된 것부터 차례로 들어 있어요.
-//      { "time": 시간(숫자), "sender": 보낸 사람, "content": 내용, "mine": 내가 보냈으면 true }
+//      { "id": 서버 번호, "time": 시간(숫자), "sender": 보낸 사람, "content": 내용, "mine": 내가 보냈으면 true }
+//    (예전 버전의 기록과 "테스트 메시지"에는 id 가 없어요. 그대로 보여줘요)
+//  - 같은 id 는 두 번 저장하지 않아요.
+//  - 서버에서 처음 전부 받아오는 중인지는 sync-state.json 에 적어 둬요.
 //  - "마지막으로 읽은 시간"은 read-state.json 에 따로 저장해요. (config.json 은 건드리지 않아요)
 //  - 어떤 일이 실패해도 프로그램이 꺼지지 않게, 오류는 여기서 붙잡고 알려주기만 해요.
 // ============================================================
@@ -13,8 +16,6 @@ const path = require('path');
 const { readText, writeJson } = require('./config-store');
 
 const MONTH_FILE = /^\d{4}-\d{2}\.json$/;
-// "기록 지우기" 때 지우는 파일: 달 파일, 쓰다 만 임시 파일, 망가져서 이름을 바꿔 둔 파일
-const HISTORY_FILE = /^\d{4}-\d{2}\.json(\.tmp|\.broken-\d+)?$/;
 const PAGE_SIZE = 100;
 
 // 시간(숫자) → "2026-12" (내 컴퓨터 시간 기준)
@@ -45,7 +46,9 @@ function isMessage(m) {
     && typeof m.sender === 'string' && typeof m.content === 'string' && typeof m.mine === 'boolean';
 }
 
-function createHistoryStore({ dir, readStatePath }) {
+const hasId = (m) => isMessage(m) && Number.isSafeInteger(m.id) && m.id > 0;
+
+function createHistoryStore({ dir, readStatePath, syncStatePath }) {
   const fileOf = (month) => path.join(dir, `${month}.json`);
 
   // 저장된 달 목록 (최신 달이 앞)
@@ -89,17 +92,90 @@ function createHistoryStore({ dir, readStatePath }) {
     }
   }
 
-  // 메시지 하나를 그 달 파일 끝에 붙여요. 성공하면 true.
-  function add(message) {
+  // 메시지 여러 개를 저장해요. 달마다 파일을 한 번만 읽고 써요.
+  // 결과: { ok: 모두 성공했는지, added: 이번에 새로 저장한 메시지들 }
+  //  - 이미 있는 id 는 건너뛰어요.
+  //  - 파일 안은 시간 순서를 지켜요. (보통은 맨 끝에 붙어요)
+  //  - 한 달이라도 실패하면 거기서 멈춰요. (뒤의 것만 저장되면 중간이 빠진 걸 모르게 돼서요)
+  function addMany(messages) {
+    const added = [];
+    const byMonth = new Map();
     try {
-      const month = monthKey(message.time);
-      const list = readMonth(month);
-      if (!list) return false;
-      list.push(message);
-      writeJson(fileOf(month), list); // 임시 파일에 다 쓴 다음 이름을 바꿔요
-      return true;
+      for (const m of messages) {
+        const month = monthKey(m.time);
+        if (!byMonth.has(month)) byMonth.set(month, []);
+        byMonth.get(month).push(m);
+      }
+      for (const month of [...byMonth.keys()].sort()) {
+        const list = readMonth(month);
+        if (!list) return { ok: false, added };
+        const ids = new Set(list.filter(hasId).map((m) => m.id));
+        const fresh = [];
+        for (const m of byMonth.get(month)) {
+          if (m.id !== undefined) {
+            if (ids.has(m.id)) continue;
+            ids.add(m.id);
+          }
+          let at = list.length;
+          while (at > 0 && isMessage(list[at - 1]) && list[at - 1].time > m.time) at--;
+          list.splice(at, 0, m);
+          fresh.push(m);
+        }
+        if (fresh.length === 0) continue;
+        writeJson(fileOf(month), list); // 임시 파일에 다 쓴 다음 이름을 바꿔요
+        added.push(...fresh);
+      }
+      return { ok: true, added };
     } catch (err) {
       console.warn('[기록] 저장하지 못했어요:', err.message);
+      return { ok: false, added };
+    }
+  }
+
+  // 메시지 하나 저장. 새로 저장했으면 true.
+  function add(message) {
+    return addMany([message]).added.length === 1;
+  }
+
+  // 내가 가진 가장 큰 서버 번호 (없으면 0). 서버 번호와 시간은 같이 커지니까 최신 달부터 찾아요.
+  function getLastId() {
+    for (const month of listMonths()) {
+      let max = 0;
+      for (const m of readMonth(month) || []) if (hasId(m) && m.id > max) max = m.id;
+      if (max > 0) return max;
+    }
+    return 0;
+  }
+
+  // 가장 최근 기록의 시간 (없으면 0)
+  function newestTime() {
+    for (const month of listMonths()) {
+      let max = 0;
+      for (const m of readMonth(month) || []) if (isMessage(m) && m.time > max) max = m.time;
+      if (max > 0) return max;
+    }
+    return 0;
+  }
+
+  // ----- 서버에서 "처음 전부 받기" 상태 -----
+  //  running        : 처음 전부 받는 중 (중간에 끊겨도 이어서 "조용히" 받아요)
+  //  serverWasEmpty : 처음 연결했을 때 서버에 메시지가 하나도 없었음
+  function getSyncState() {
+    try {
+      const s = JSON.parse(readText(syncStatePath));
+      return { running: s.running === true, serverWasEmpty: s.serverWasEmpty === true };
+    } catch (err) {
+      if (err.code !== 'ENOENT') console.warn('[기록] 받기 상태를 읽지 못했어요:', err.message);
+      return { running: false, serverWasEmpty: false };
+    }
+  }
+
+  function setSyncState(state) {
+    try {
+      writeJson(syncStatePath, state);
+      return true;
+    } catch (err) {
+      console.warn('[기록] 받기 상태를 저장하지 못했어요:', err.message);
       return false;
     }
   }
@@ -210,27 +286,7 @@ function createHistoryStore({ dir, readStatePath }) {
     return count;
   }
 
-  // 기록 전부 지우기. history 폴더 안의 "기록 파일"만 지워요. 모두 지웠으면 true.
-  function clear() {
-    let names;
-    try {
-      names = fs.readdirSync(dir);
-    } catch (err) {
-      return err.code === 'ENOENT';
-    }
-    let ok = true;
-    for (const name of names.filter((n) => HISTORY_FILE.test(n))) {
-      try {
-        fs.unlinkSync(path.join(dir, name));
-      } catch (err) {
-        ok = false;
-        console.warn(`[기록] ${name} 를 지우지 못했어요:`, err.message);
-      }
-    }
-    return ok;
-  }
-
-  return { add, page, pageForDate, clear, countUnread, getLastReadAt, setLastReadAt };
+  return { add, addMany, getLastId, newestTime, getSyncState, setSyncState, page, pageForDate, countUnread, getLastReadAt, setLastReadAt };
 }
 
 module.exports = { createHistoryStore, monthKey, PAGE_SIZE };

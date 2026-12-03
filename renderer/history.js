@@ -7,7 +7,6 @@ const scrollBox = document.getElementById('scroll');
 const list = document.getElementById('list');
 const empty = document.getElementById('empty');
 const moreButton = document.getElementById('moreButton');
-const clearButton = document.getElementById('clearButton');
 const notice = document.getElementById('notice');
 const dateInput = document.getElementById('dateInput');
 const latestButton = document.getElementById('latestButton');
@@ -112,6 +111,12 @@ window.buddyHistory.onNew((m) => {
   else waiting.push(m);
 });
 
+// 한꺼번에 많이 들어왔을 때: 최신 화면이면 다시 불러오고, 날짜를 보는 중이면 알려주기만 해요.
+window.buddyHistory.onReload(() => {
+  if (pickedDate === null) showView(null);
+  else newButton.classList.remove('hidden');
+});
+
 // 화면을 새로 시작해요. date 가 null 이면 최신 화면, 아니면 그 날짜부터 보여줘요.
 async function showView(date) {
   const mine = ++viewNumber;
@@ -196,22 +201,6 @@ moreButton.addEventListener('click', async () => {
     notice.textContent = '더 불러오지 못했어요';
   }
   moreButton.disabled = false;
-});
-
-clearButton.addEventListener('click', async () => {
-  clearButton.disabled = true;
-  notice.textContent = '';
-  try {
-    const result = await window.buddyHistory.clearAll();
-    if (result.cleared) {
-      await showLatest(); // 최신 화면으로 돌아가서 지운 뒤의 상태를 다시 읽어와요
-      if (!result.ok) notice.textContent = '일부 파일을 지우지 못했어요';
-    }
-  } catch (err) {
-    console.warn(err);
-    notice.textContent = '지우지 못했어요';
-  }
-  clearButton.disabled = false;
 });
 
 showLatest();

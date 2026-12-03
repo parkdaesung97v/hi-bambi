@@ -12,6 +12,7 @@ const textInput = document.getElementById('textInput');
 
 let myName = '나';
 let inputLocked = false; // 보낸 뒤에는 입력창을 잠가요
+let screenNumber = 0;    // 화면을 새로 그릴 때마다 커져요 (늦게 온 "보내기" 결과를 버리려고)
 let fallbackUrl = null;  // 그림이 안 불러와질 때 대신 쓸 주소 (idle.png)
 
 // ----- 캐릭터 그림 바꾸기 -----
@@ -141,6 +142,7 @@ function setInputMode(mode) {
 
 // ----- 화면 비우기 -----
 function resetView() {
+  screenNumber++;
   askingName = false;
   setInputMode(MESSAGE_INPUT);
   overInteractive = false; // 본체도 숨길 때/보일 때 "클릭 통과" 상태로 되돌려요
@@ -224,7 +226,9 @@ textInput.addEventListener('keydown', (e) => {
     if (!text) return;
     inputLocked = true; // 답이 올 때까지 또 보내지 못하게 잠가요
     // 본체가 서버로 보내고 결과를 알려줘요: { ok: true } 또는 { ok: false, text: 못 보낸 이유 }
+    const sentFrom = screenNumber;
     window.buddy.sendMessage(text).then((result) => {
+      if (sentFrom !== screenNumber) return; // 그 사이에 화면이 바뀌었어요
       if (result && result.ok) {
         // 입력창을 내 말풍선으로 바꿔서 "보냈어요"를 보여줘요. (3초 뒤 본체가 캐릭터를 숨겨요)
         inputBox.classList.add('hidden');

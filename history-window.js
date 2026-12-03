@@ -2,7 +2,7 @@
 // history-window.js — "지난 메시지 보기" 창을 열고, 그 창과 신호를 주고받는 부분
 // ============================================================
 
-const { BrowserWindow, ipcMain, dialog, screen } = require('electron');
+const { BrowserWindow, ipcMain, screen } = require('electron');
 const path = require('path');
 
 const WIDTH = 360;
@@ -10,10 +10,8 @@ const HEIGHT = 560;
 
 // store      : history-store.js 의 저장소
 // onViewed   : 사용자가 창을 보고 있을 때 불러요 ("전부 읽음" 처리)
-// onCleared  : 기록을 지운 뒤에 불러요
-function createHistoryWindow({ store, onViewed, onCleared }) {
+function createHistoryWindow({ store, onViewed }) {
   let win = null;
-  let asking = false; // "지울까요?" 를 묻는 중인지
 
   const alive = () => !!win && !win.isDestroyed();
   // 이 창에서 온 신호인지 확인해요.
@@ -66,6 +64,11 @@ function createHistoryWindow({ store, onViewed, onCleared }) {
     if (alive()) win.webContents.send('history-new', message);
   }
 
+  // 한꺼번에 많이 받았을 때: 목록을 다시 불러오라고 알려줘요.
+  function reload() {
+    if (alive()) win.webContents.send('history-reload');
+  }
+
   // 화면이 "기록 주세요" 할 때 (cursor 가 없으면 최신 100개)
   ipcMain.handle('history-page', (event, cursor) => {
     if (!fromThisWindow(event)) return { items: [], cursor: null };
@@ -79,30 +82,7 @@ function createHistoryWindow({ store, onViewed, onCleared }) {
     return store.pageForDate(date); // 모양과 실제로 있는 날짜인지는 저장소가 확인해요
   });
 
-  // "기록 지우기" 버튼: 한 번 물어보고 지워요.
-  ipcMain.handle('history-clear', async (event) => {
-    if (!fromThisWindow(event) || asking) return { cleared: false };
-    asking = true;
-    try {
-      const { response } = await dialog.showMessageBox(win, {
-        type: 'warning',
-        title: '기록 지우기',
-        message: '모든 기록을 지울까요? 되돌릴 수 없어요',
-        buttons: ['지우기', '취소'],
-        defaultId: 1, // Enter 를 눌러도 "취소"
-        cancelId: 1,  // Esc 도 "취소"
-        noLink: true,
-      });
-      if (response !== 0) return { cleared: false };
-      const ok = store.clear();
-      onCleared();
-      return { cleared: true, ok };
-    } finally {
-      asking = false;
-    }
-  });
-
-  return { open, push, isViewing };
+  return { open, push, reload, isViewing };
 }
 
 module.exports = { createHistoryWindow };

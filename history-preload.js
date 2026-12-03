@@ -10,8 +10,8 @@ contextBridge.exposeInMainWorld('buddyHistory', {
   loadPage: (cursor) => ipcRenderer.invoke('history-page', cursor || null),
   // 날짜("2026-12-04")를 골라 보기. 결과: { found, items, cursor } 또는 { found: false, nearest }
   loadDate: (date) => ipcRenderer.invoke('history-date', date),
-  // 기록 지우기 (본체가 한 번 물어봐요). 결과: { cleared, ok }
-  clearAll: () => ipcRenderer.invoke('history-clear'),
   // 창이 열려 있는 동안 새 메시지가 생기면 알려줘요.
   onNew: (callback) => ipcRenderer.on('history-new', (_e, message) => callback(message)),
+  // 한꺼번에 많은 기록이 들어왔을 때 알려줘요.
+  onReload: (callback) => ipcRenderer.on('history-reload', () => callback()),
 });
