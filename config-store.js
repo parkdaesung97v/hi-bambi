@@ -31,9 +31,14 @@ function cleanName(raw) {
   return Array.from(oneLine).slice(0, NAME_MAX).join('').trim();
 }
 
-function readJson(file) {
+// 파일 내용을 글자로 읽어요.
+function readText(file) {
   // 메모장으로 저장하면 맨 앞에 보이지 않는 글자(BOM)가 붙을 수 있어서 제거해요.
-  const data = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, ''));
+  return fs.readFileSync(file, 'utf8').replace(/^﻿/, '');
+}
+
+function readJson(file) {
+  const data = JSON.parse(readText(file));
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('설정 파일의 모양이 이상해요');
   return data;
 }
@@ -114,4 +119,4 @@ function createConfigStore({ configPath, seedPath }) {
   return { load, save };
 }
 
-module.exports = { createConfigStore, cleanName, DEFAULT_CONFIG, SEED_KEYS, NAME_MAX };
+module.exports = { createConfigStore, cleanName, readText, writeJson, DEFAULT_CONFIG, SEED_KEYS, NAME_MAX };

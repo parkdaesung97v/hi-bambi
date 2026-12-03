@@ -9,6 +9,8 @@ const fs = require('fs');
 const { pathToFileURL } = require('url');
 const { createNetwork } = require('./network'); // 서버와 주고받는 부분
 const { createConfigStore, cleanName } = require('./config-store'); // 설정 파일 읽고 저장하기
+const { createHistoryStore } = require('./history-store');   // 지난 메시지 기록 저장하고 읽기
+const { createHistoryWindow } = require('./history-window'); // "지난 메시지 보기" 창
 
 // ---------- 1. 설정 파일(config.json) 읽기 ----------
 // 설정은 내 계정의 데이터 폴더(윈도우: %APPDATA%\DesktopBuddy)에 있어요. npm start 로 켜도 같아요.
@@ -22,6 +24,12 @@ const SEED_PATH = app.isPackaged
   : path.join(__dirname, 'config.json');
 const configStore = createConfigStore({ configPath: CONFIG_PATH, seedPath: SEED_PATH });
 const config = configStore.load();
+// 지난 메시지 기록은 설정 파일과 같은 폴더(보통 app.getPath('userData'))에 둬요.
+const DATA_DIR = path.dirname(CONFIG_PATH);
+const historyStore = createHistoryStore({
+  dir: path.join(DATA_DIR, 'history'),
+  readStatePath: path.join(DATA_DIR, 'read-state.json'),
+});
 
 // ---------- 2. 상태 변수들 ----------
 const WIN_WIDTH = 440;            // 캐릭터 창 크기 (말풍선 + 캐릭터가 들어갈 만큼)
@@ -37,6 +45,11 @@ let state = 'idle';               // 'idle'(숨김) | 'input'(입력창) | 'sent
 let hideTimer = null;
 let network = null;               // 서버와의 연결 (network.js)
 let netStatus = 'off';            // 'off'(혼자 모드) | 'connecting'(연결 중) | 'connected'(연결됨) | 'rejected'(비밀번호 틀림)
+let lastReadAt = historyStore.getLastReadAt();            // 마지막으로 읽은 시간
+let unreadCount = historyStore.countUnread(lastReadAt);   // 안 읽은 메시지 수
+let lastMessageTime = lastReadAt; // 가장 최근에 기록한 메시지의 시간
+let shownMessage = null;          // 지금 말풍선에 보이는 받은 메시지
+let historyWindow = null;         // "지난 메시지 보기" 창
 
 // ---------- 3. 캐릭터 이미지 경로 ----------
 const CHARACTER_DIR = path.join(__dirname, 'assets', 'character');
@@ -120,6 +133,7 @@ function clearHideTimer() {
 function hideCharacter() {
   clearHideTimer();
   state = 'idle';
+  shownMessage = null;
   sendToRenderer('reset');
   setClickThrough(true);
   if (win && !win.isDestroyed()) win.hide();
@@ -154,9 +168,11 @@ async function askName() {
 }
 
 // 받은 메시지 하나를 말풍선으로 보여줘요.
-async function showMessage({ sender, content }) {
+async function showMessage(message) {
+  const { sender, content } = message;
   clearHideTimer();
   state = 'message';
+  shownMessage = message;
   // sound: 알림음을 낼지 여부. (이 함수는 방해 금지가 아닐 때만 불리니까 방해 금지 중엔 소리가 안 나요)
   await sendToRenderer('show-message', { sender, content, images: getImageUrls(), sound: config.sound });
   setClickThrough(true);
@@ -171,10 +187,50 @@ function processQueue() {
   updateTrayTooltip();
 }
 
+// ---------- 지난 메시지 기록과 "안 읽음" ----------
+// 메시지 하나를 기록하고, 열려 있는 "지난 메시지" 창에도 알려줘요.
+function recordMessage(sender, content, mine) {
+  // 같은 순간(1000분의 1초)에 온 메시지도 구별되게, 시간이 항상 조금씩 커지게 해요.
+  lastMessageTime = Math.max(Date.now(), lastMessageTime + 1);
+  const message = { time: lastMessageTime, sender, content, mine };
+  const saved = historyStore.add(message);
+  if (saved && !mine) unreadCount++;
+  if (historyWindow) {
+    historyWindow.push(message);
+    if (historyWindow.isViewing()) markAllRead(); // 창을 보고 있으면 바로 읽은 거예요
+  }
+  updateTrayIcon();
+  updateTrayTooltip();
+  return message;
+}
+
+// time 까지의 메시지를 읽은 것으로 해요.
+function markReadUntil(time) {
+  if (time <= lastReadAt) return;
+  lastReadAt = time;
+  historyStore.setLastReadAt(lastReadAt);
+  unreadCount = historyStore.countUnread(lastReadAt);
+  updateTrayIcon();
+  updateTrayTooltip();
+}
+
+function markAllRead() {
+  markReadUntil(Math.max(Date.now(), lastMessageTime));
+}
+
+// "기록 지우기"를 한 뒤
+function afterHistoryCleared() {
+  markAllRead();
+  unreadCount = historyStore.countUnread(lastReadAt);
+  updateTrayIcon();
+  updateTrayTooltip();
+}
+
 // ---------- 6. ★ 메시지 받기 — 다음 단계에서 서버가 이 함수만 부르면 돼요 ★ ----------
 function receiveMessage(senderName, content) {
   console.log(`[받음] ${senderName}: ${content}`);
-  queue.push({ sender: senderName, content });
+  // 받은 순간 바로 기록해요. (방해 금지 중에 쌓아두는 메시지도 기록에는 남아요)
+  queue.push(recordMessage(senderName, content, false));
   updateTrayTooltip();
   processQueue(); // 방해 금지 중이면 아무것도 안 하고 queue에 쌓여 있어요.
 }
@@ -200,6 +256,7 @@ ipcMain.handle('send-message', (_event, text) => {
   }
 
   console.log(`[보냄] ${config.myName}: ${clean}`);
+  recordMessage(config.myName, clean, true); // 보내는 데 성공한 것만 기록해요
   clearHideTimer();
   state = 'sent';
   hideTimer = setTimeout(hideCharacter, CLOSE_AFTER_SEND_MS); // 3초 뒤 사라짐
@@ -251,11 +308,16 @@ ipcMain.handle('save-name', (_event, raw) => {
 });
 
 ipcMain.on('cancel-input', () => hideCharacter());   // Esc
-ipcMain.on('dismiss-bubble', () => hideCharacter()); // 말풍선 클릭
+ipcMain.on('dismiss-bubble', () => {                 // 말풍선 클릭
+  // 받은 메시지를 직접 클릭해서 닫았으면 그 메시지까지 읽은 거예요. (저절로 사라지면 안 읽음 그대로)
+  if (state === 'message' && shownMessage) markReadUntil(shownMessage.time);
+  hideCharacter();
+});
 
 // ---------- 8. 트레이 (작업 표시줄 오른쪽 아래 아이콘) ----------
 // 파일 없이 코드로 분홍 동그라미 16x16 아이콘을 그려요.
-function createTrayIcon() {
+// hasUnread 가 true 면 오른쪽 위에 빨간 점(흰 테두리)을 붙여요.
+function createTrayIcon(hasUnread = false) {
   const size = 16;
   const buf = Buffer.alloc(size * size * 4);
   const c = (size - 1) / 2;
@@ -269,6 +331,16 @@ function createTrayIcon() {
         buf[i + 1] = Math.round(0x9e * edge); // G
         buf[i + 2] = Math.round(0xff * edge); // R
         buf[i + 3] = 255; // 불투명
+      }
+      if (hasUnread) {
+        const dot = Math.hypot(x - 11.5, y - 3.5); // 빨간 점의 가운데
+        if (dot <= 4.6) {
+          const red = dot <= 3.4;
+          buf[i] = red ? 0x30 : 0xff;     // B
+          buf[i + 1] = red ? 0x30 : 0xff; // G
+          buf[i + 2] = red ? 0xe8 : 0xff; // R
+          buf[i + 3] = 255;
+        }
       }
     }
   }
@@ -287,6 +359,7 @@ function buildTooltip() {
   let tip = `데스크톱 버디 - ${config.myName ? NET_STATUS_TEXT[netStatus] : '이름을 알려줘 (아직 연결 전)'}`;
   if (dnd) tip += ' / 방해 금지 중';
   if (queue.length > 0) tip += ` / 쌓인 메시지 ${queue.length}개`;
+  if (unreadCount > 0) tip += ` / 안 읽은 메시지 ${unreadCount}개`;
   return tip;
 }
 
@@ -295,11 +368,20 @@ function updateTrayTooltip() {
   tray.setToolTip(buildTooltip());
 }
 
+// 안 읽은 메시지가 있고 없고가 바뀔 때만 아이콘을 새로 그려요.
+let trayHasDot = false;
+function updateTrayIcon() {
+  if (!tray || trayHasDot === unreadCount > 0) return;
+  trayHasDot = unreadCount > 0;
+  tray.setImage(createTrayIcon(trayHasDot));
+}
+
 function buildTrayMenu() {
   return Menu.buildFromTemplate([
     { label: '캐릭터 부르기', click: () => summonCharacter() },
     { label: '테스트 메시지 받기', click: () => receiveMessage('테스트', '안녕! 잘 되나 확인 중') },
     { label: dnd ? '방해 금지 끄기' : '방해 금지 켜기', click: () => toggleDnd() },
+    { label: '지난 메시지 보기', click: () => historyWindow.open() },
     { type: 'separator' },
     { label: '내 이름 바꾸기', click: () => askName() },
     {
@@ -323,7 +405,8 @@ function toggleDnd() {
 }
 
 function createTray() {
-  tray = new Tray(createTrayIcon());
+  trayHasDot = unreadCount > 0;
+  tray = new Tray(createTrayIcon(trayHasDot));
   tray.setContextMenu(buildTrayMenu());
   tray.on('click', () => summonCharacter()); // 왼쪽 클릭으로도 캐릭터를 부를 수 있어요.
   updateTrayTooltip();
@@ -387,6 +470,7 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     createCharacterWindow();
+    historyWindow = createHistoryWindow({ store: historyStore, onViewed: markAllRead, onCleared: afterHistoryCleared });
     createTray();
 
     applyAutoStartAtLaunch();
@@ -410,4 +494,4 @@ if (!gotLock) {
 }
 
 // 다음 단계에서 서버 코드가 불러다 쓸 수 있게 내보내요.
-module.exports = { receiveMessage, summonCharacter, toggleDnd, buildTooltip, buildTrayMenu };
+module.exports = { receiveMessage, summonCharacter, toggleDnd, buildTooltip, buildTrayMenu, createTrayIcon };

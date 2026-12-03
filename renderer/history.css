@@ -1,0 +1,82 @@
+/* ============================================================
+   history.css — "지난 메시지" 창의 모양
+   ============================================================ */
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: #fff7fa;
+  color: #333;
+  font-family: "Malgun Gothic", "맑은 고딕", sans-serif;
+}
+
+body { display: flex; flex-direction: column; }
+
+#scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 12px 12px;
+}
+
+.hidden { display: none !important; }
+
+#empty { text-align: center; color: #999; font-size: 13px; margin-top: 40px; }
+
+/* 날짜 구분선 */
+.day {
+  text-align: center;
+  font-size: 12px;
+  color: #a77;
+  margin: 12px 0 8px;
+}
+
+/* 메시지 한 개: 받은 건 왼쪽, 내가 보낸 건 오른쪽 */
+.message {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin-bottom: 10px;
+}
+.message.mine { align-items: flex-end; }
+
+.meta { font-size: 11px; color: #888; margin-bottom: 3px; }
+.sender { font-weight: bold; color: #d9558a; margin-right: 6px; }
+.mine .sender { color: #4a72c4; }
+
+.content {
+  max-width: 82%;
+  padding: 7px 11px;
+  border-radius: 12px;
+  border: 1px solid #ff9ec4;
+  background: #ffffff;
+  font-size: 14px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;   /* 아주 긴 글자도 창 밖으로 안 나가게 */
+  user-select: text;
+}
+.mine .content { background: #dbe8ff; border-color: #9dbbf0; }
+
+button {
+  font-family: inherit;
+  font-size: 13px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  border: 1px solid #d9a0b6;
+  background: #ffffff;
+  cursor: pointer;
+}
+button:disabled { opacity: 0.5; cursor: default; }
+
+#moreButton { display: block; margin: 8px auto 0; }
+
+footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid #f1d3de;
+  background: #ffffff;
+}
+#notice { font-size: 12px; color: #b33; }
