@@ -5,6 +5,29 @@
 
 화면에 보이는 이름은 "하이밤비"이고, 폴더와 파일 이름에는 예전 이름(`desktop-buddy`, `DesktopBuddy`)이 그대로 남아 있어요.
 
+AI(Claude Code)와 함께 만들었어요. 기획과 기능 결정은 사람이 하고, 코드는 AI에게 요구사항을 정리해 맡겼어요.
+
+**캐릭터 그림은 저작권 문제로 저장소에 포함하지 않음.**
+
+## 처음 받아서 실행할 때
+
+저장소에는 설정 파일과 캐릭터 그림이 없어요. PowerShell에서 차례로 실행해요. (서버는 따로 필요해요. 서버 코드 저장소는 비공개예요.)
+
+```powershell
+npm install
+```
+
+```powershell
+Copy-Item config.example.json config.json
+```
+
+```powershell
+npm run make-images
+```
+
+`config.json` 의 `serverUrl` 과 `roomKey` 를 내 서버 값으로 바꾼 뒤 `npm start` 로 켜요.
+`npm run make-images` 는 임시 분홍 그림을 만들어요. 이미 내 그림이 있으면 덮어쓰니 실행하지 마세요.
+
 ## 할 수 있는 것
 
 - 말 걸고 받기 (캐릭터와 말풍선, 알림음, 폴짝 뛰기)

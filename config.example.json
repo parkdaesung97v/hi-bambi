@@ -1,0 +1,9 @@
+{
+  "myName": "",
+  "hotkey": "Ctrl+Alt+B",
+  "bubbleSeconds": 5,
+  "sound": true,
+  "serverUrl": "wss://내-서버-주소",
+  "roomKey": "여기에-방-비밀번호",
+  "autoStart": true
+}

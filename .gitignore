@@ -4,3 +4,9 @@ dist/
 # 설치 파일을 만들 때 자동으로 생기는 파일 (default-config.json 에 방 비밀번호가 들어 있어요)
 build/icon.ico
 build/default-config.json
+# 내 설정 (방 비밀번호가 들어 있어요). 양식은 config.example.json
+config.json
+# 캐릭터 그림 (저작권 문제로 저장소에 올리지 않아요)
+assets/character/*
+# 블로그용 캡처와 사본 (올리지 않아요)
+docs/blog/
